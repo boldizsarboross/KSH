@@ -46,14 +46,17 @@ df <- data.frame(
 )
 df <- na.omit(df)                                          # complete rows only
 summary(df)
-```
 
-</details>
 
 # aggregating true-false into a common factor
 
 df_bp$room_type_2 = factor(ifelse(df_bp$room_shared == "True", "Shared room",
                                   ifelse(df_bp$room_private == "True", "Private room", "Entire home/apt")) )
+```
+
+</details>
+
+
 
 
 
