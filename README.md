@@ -74,9 +74,12 @@ df_bp = df_bp[df_bp$realSum <= 1500,]
 hist(df_bp[df_bp$room_type == "Shared room",]$realSum, breaks = 25, col = "#E8F1F8", 
      main = "Prices", xlab = "prices of houses", ylab = "frequency")
 
-# Standardize
+# Standardize (note that glmnet already standardises, no need to do it)
 num <- sapply(df_bp, is.numeric)
 df_bp[num] <- scale(df_bp[num])
+
+# standardize one column
+df_bp$realSum_z <- as.numeric(scale(df_bp$realSum))
 
 ```
 
