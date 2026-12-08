@@ -57,11 +57,43 @@ df_bp$room_type_2 = factor(ifelse(df_bp$room_shared == "True", "Shared room",
 # deleting a column
 
 df_bp$room_private = NULL
+
+# Descriptive statistics with filtering
+summary(df_bp[df_bp$room_type == "Entire home/apt",]$realSum)
+
+# Boxplot with filter plot only 1
+boxplot(df_bp[df_bp$room_type == "Entire home/apt",]$realSum)
+
+# Boxplot with filter (by room_type) plot all
+boxplot(realSum ~ room_type, data = df_bp)
+
+# Excluding outliers
+df_bp = df_bp[df_bp$realSum <= 1500,]
+
+
 ```
 
 </details>
 
+## Stat Wars Uni 2026 – slide colours
 
+| Role | Hex | Where it's used |
+|---|---|---|
+| Navy (main colour) | `#0B2A4A` | Titles, title and section blocks, key-number cards, table headers |
+| Mid blue | `#1C75BC` | Numbered circles, main chart series, highlighted numbers |
+| Light blue | `#E8F1F8` | Panels and alternating table rows |
+| Sky blue | `#6BAED6` | Small labels on navy backgrounds |
+| Red | `#C0392B` | The small labels above titles, "nem"/"részben" warnings |
+| Grey | `#8A9BAE` | Subtitles, sources, footer, second chart series |
+| Body text | `#1F2933` | All running text |
+| Amber (spare) | `#E39B2B` | In the theme but unused; for a third chart series or one highlight |
+| White | `#FFFFFF` | Background |
+
+Not in the theme:
+- `#D6E6F4` – selected row in the method table
+- `#E3E8EE` – chart gridlines
+
+Fonts: Cambria Bold for titles, Calibri for everything else.
 
 
 
