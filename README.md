@@ -70,6 +70,9 @@ boxplot(realSum ~ room_type, data = df_bp)
 # Excluding outliers
 df_bp = df_bp[df_bp$realSum <= 1500,]
 
+# Histogram 
+hist(df_bp[df_bp$room_type == "Shared room",]$realSum, breaks = 25, col = "#E8F1F8", 
+     main = "Prices", xlab = "prices of houses", ylab = "frequency")
 
 ```
 
