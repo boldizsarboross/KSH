@@ -52,6 +52,11 @@ summary(df)
 
 df_bp$room_type_2 = factor(ifelse(df_bp$room_shared == "True", "Shared room",
                                   ifelse(df_bp$room_private == "True", "Private room", "Entire home/apt")) )
+
+
+# deleting a column
+
+df_bp$room_private = NULL
 ```
 
 </details>
