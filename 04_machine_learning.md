@@ -59,19 +59,51 @@ sqrt(mean((df$y[-idx] - pred)^2))                          # test RMSE
 <summary><b>R skeleton</b></summary>
 
 ```r
+# Lasso regression
 library(glmnet)
-X <- model.matrix(y ~ ., data = df)[, -1]                  # all other columns as x
 
+# ---- settings: the only lines to change for new data ----
+df        <- df_bp
+target    <- "realSum"
+drop_cols <- c("id", "attr_index_norm", "rest_index_norm")
+# ----------------------------------------------------------
+
+df <- df[, !names(df) %in% drop_cols]
+df <- na.omit(df)                                            # keeps x and y aligned
+
+x <- model.matrix(reformulate(".", response = target), data = df)[, -1]
+x <- x[, apply(x, 2, sd) > 0, drop = FALSE]                  # drop constant columns
+x <- scale(x)                                                # standardize x once, here
+y <- df[[target]]
+
+# choosing lambda: 10-fold CV over a lambda grid
 set.seed(42)
-idx <- sample(nrow(X), floor(0.8 * nrow(X)))               # << train share
-cv <- cv.glmnet(X[idx, ], df$y[idx], alpha = 1, nfolds = 10)  # alpha = 1 -> lasso
-plot(cv)
-b <- coef(cv, s = "lambda.1se")
-b[b[, 1] != 0, , drop = FALSE]                             # selected variables
+cv  <- cv.glmnet(x, y, alpha = 1, nfolds = 10, standardize = FALSE)
+fit <- cv$glmnet.fit
 
-pred <- predict(cv, newx = X[-idx, ], s = "lambda.1se")
-sqrt(mean((df$y[-idx] - pred)^2))                          # test RMSE
-# binary y: add family = "binomial" to cv.glmnet
+plot(cv)                                          # CV error vs log(lambda); dashed lines = lambda.min, lambda.1se
+cv$lambda.min                                     # lowest CV error
+cv$lambda.1se                                     # sparser, within 1 SE of the minimum
+print(cv)                                         # lambdas, nonzero count, CV error
+
+# regularization path plot
+B    <- as.matrix(fit$beta)
+cols <- hcl.colors(nrow(B), "Dark 3")
+matplot(log(fit$lambda), t(B), type = "l", lty = 1, lwd = 2, col = cols,
+        xlab = "log(lambda)", ylab = "Standardized coefficient",
+        main = "LASSO regularization path")
+abline(h = 0, col = "grey")
+abline(v = log(cv$lambda.min), lty = 2)
+legend("bottomright", legend = rownames(B), col = cols, lty = 1, lwd = 2, cex = 0.6)
+
+# final model at the chosen lambda
+lasso_model <- glmnet(x, y, alpha = 1, lambda = cv$lambda.min, standardize = FALSE)
+
+b    <- coef(lasso_model)[-1, 1]
+orig <- b / attr(x, "scaled:scale")               # per unit of x; dummies = group difference vs reference
+round(cbind(standardized = b, original_units = orig), 3)
+lasso_model$dev.ratio                             # in-sample R2, comparable to lm's
+lasso_model$df                                    # number of selected variables
 ```
 
 </details>
