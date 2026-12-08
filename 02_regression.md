@@ -148,7 +148,10 @@ pROC::auc(df$y, fitted(fit))                               # AUC
 fit <- lm(y ~ x1 + x2, data = df)                          # << your model
 lmtest::bptest(fit)                                        # H0: homoskedastic
 
-lmtest::coeftest(fit, vcov = sandwich::vcovHC(fit, type = "HC1"))  # if rejected
+# If Heteroskedastic: Use Robust SE. HC3 scales up the SE-s of those that are the most missleading
+lmtest::coeftest(fit, vcov = sandwich::vcovHC(fit, type = "HC3"))  # if rejected
+
+
 ```
 
 </details>
