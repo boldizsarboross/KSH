@@ -81,7 +81,7 @@ prop.test(x = 120, n = 400, conf.level = 0.95)$conf.int    # << successes, trial
 <summary><b>R skeleton</b></summary>
 
 ```r
-t.test(df$y,
+t.test(df$y,                                               # H0: they are equal
        mu = 500000,                                        # << value under H0
        alternative = "two.sided")                          # << "less" / "greater" for one-sided
 ```
