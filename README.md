@@ -87,6 +87,9 @@ df_bp[num] <- scale(df_bp[num])
 # standardize one column
 df_bp$realSum_z <- as.numeric(scale(df_bp$realSum))
 
+# drop NAs
+
+df_bp <- na.omit(df_bp) 
 ```
 
 </details>
