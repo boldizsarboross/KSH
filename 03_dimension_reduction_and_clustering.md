@@ -8,8 +8,10 @@ PCA summarises total variance; factor analysis models only the shared variance b
 | --- | --- |
 | [PCA](#pca) | compress correlated variables into fewer uncorrelated components |
 | [Factor analysis](#factor-analysis) | find latent factors behind observed variables |
+| [Standardising before clustering](#standardising-before-clustering) | stop variables with big units from dominating the distances |
 | [k-means clustering](#k-means-clustering) | split units into k groups |
 | [Hierarchical clustering (Ward)](#hierarchical-clustering-ward) | nested grouping shown as a dendrogram |
+| [Silhouette, GAP statistic and bootstrap stability](#silhouette-gap-statistic-and-bootstrap-stability) | choose k and check that clusters are real and stable |
 
 ### PCA
 
@@ -61,6 +63,30 @@ print(fa_res$loadings, cutoff = 0.4)
 
 [↑ top](#dimension-reduction-and-clustering)
 
+### Standardising before clustering
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| stop variables with big units from dominating the distances | – | numeric variables; decide on logs for skewed ones before scaling | unscaled, a variable in HUF swamps one in %; z-score is the default; drop or merge highly correlated variables (they count twice) |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+X_raw <- df[, c("x1", "x2", "x3")]                         # << clustering variables
+apply(X_raw, 2, sd)                                        # very different SDs -> scaling is a must
+
+X <- scale(X_raw)                                          # z-score: mean 0, SD 1 (default choice)
+# X <- scale(log(X_raw))                                   # skewed positive variables: log first
+X_mm <- apply(X_raw, 2, function(v) (v - min(v)) / (max(v) - min(v)))  # min-max alternative
+
+round(cor(X), 2)                                           # |r| > 0.8 -> drop one or use PCA scores
+```
+
+</details>
+
+[↑ top](#dimension-reduction-and-clustering)
+
 ### k-means clustering
 
 | Use | H0 | Key assumptions | Read it |
@@ -106,6 +132,40 @@ plot(hc, cex = 0.6)
 rect.hclust(hc, k = 3)                                     # << number of clusters
 groups <- cutree(hc, k = 3)                                # << same k
 table(groups)
+```
+
+</details>
+
+[↑ top](#dimension-reduction-and-clustering)
+
+### Silhouette, GAP statistic and bootstrap stability
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| choose k and check that clusters are real and stable | GAP: no cluster structure (uniform reference data) | standardised data; same algorithm as the final clustering | silhouette > 0.5 reasonable, > 0.7 strong, < 0.25 weak; GAP: smallest k with Gap(k) ≥ Gap(k+1) − SE; bootstrap Jaccard > 0.75 stable, < 0.5 dissolves |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+library(cluster)
+X <- scale(df[, c("x1", "x2", "x3")])                      # << clustering variables
+set.seed(42)
+km  <- kmeans(X, centers = 3, nstart = 25)                 # << k
+sil <- silhouette(km$cluster, dist(X))
+summary(sil)$avg.width                                     # average silhouette width
+plot(sil)                                                  # negative bars = badly assigned units
+
+gap <- clusGap(X, FUNcluster = kmeans, nstart = 25,
+               K.max = 10, B = 100)                        # << max k, number of bootstrap reference sets
+print(gap, method = "Tibs2001SEmax")                       # suggested k
+plot(gap)
+
+# stability: recluster bootstrap samples, Jaccard similarity per cluster
+library(fpc)
+cb <- clusterboot(X, B = 100, clustermethod = kmeansCBI,
+                  krange = 3, seed = 42, count = FALSE)    # << k
+cb$bootmean                                                # one value per cluster
 ```
 
 </details>

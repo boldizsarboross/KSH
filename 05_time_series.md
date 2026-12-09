@@ -11,12 +11,15 @@ Score forecasts on a held-out final period and compare against a naive forecast 
 | [ACF](#acf) | correlation of the series with its own lags |
 | [PACF](#pacf) | correlation at lag k net of shorter lags |
 | [Durbin-Watson](#durbin-watson) | first-order autocorrelation in regression residuals |
+| [Chow test](#chow-test) | structural break at a known date (or between two groups) |
 | [AR(p)](#arp) | value driven by its own past values |
 | [MA(q)](#maq) | value driven by past shocks |
 | [ARIMA(p, d, q)](#arimap-d-q) | AR + MA on a series differenced d times |
+| [Prediction intervals](#prediction-intervals) | range a future value will fall in with a given probability |
 | [Granger causality](#granger-causality) | does past x improve the forecast of y |
 | [MAE](#mae) | mean absolute forecast error |
 | [RMSE](#rmse) | square root of mean squared forecast error |
+| [MAPE](#mape) | mean absolute forecast error in % |
 
 ### De-seasonalising
 
@@ -132,6 +135,34 @@ lmtest::coeftest(fit, vcov = sandwich::NeweyWest(fit))     # if autocorrelated: 
 
 [↑ top](#time-series)
 
+### Chow test
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| structural break at a known date (or between two groups) | no break: same coefficients before and after | break date set in advance from theory (e.g. 2008, 2020); enough observations on both sides | reject → relationship changed: estimate separately or add a break dummy and interactions |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+library(strucchange)
+# df sorted by date; period = time column
+bp <- max(which(df$period < 2020))                         # << last observation before the break
+sctest(y ~ x1, data = df, type = "Chow", point = bp)
+
+# unknown break date: search all candidate dates
+bps <- breakpoints(y ~ x1, data = df)
+summary(bps)
+
+# same idea across groups (e.g. Budapest vs rest): do the coefficients differ?
+df$g <- factor(df$x == "Budapest")                         # << group split
+anova(lm(y ~ x1, data = df), lm(y ~ x1 * g, data = df))
+```
+
+</details>
+
+[↑ top](#time-series)
+
 ### AR(p)
 
 | Use | H0 | Key assumptions | Read it |
@@ -204,6 +235,34 @@ accuracy(fc, test)                                         # MAE, RMSE, MAPE on 
 
 [↑ top](#time-series)
 
+### Prediction intervals
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| range a future value will fall in with a given probability | – | residuals roughly normal and white noise (else bootstrap the intervals) | 95% PI is wider than the CI of the mean and widens with the horizon; always show it with the point forecast |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+library(forecast)
+# fit = ARIMA from the ARIMA skeleton
+fc <- forecast(fit, h = 12, level = c(80, 95))             # << horizon, coverage levels
+fc                                                         # point forecast + Lo/Hi bounds
+plot(fc)
+# fc <- forecast(fit, h = 12, bootstrap = TRUE)            # non-normal residuals
+
+# regression: interval for a new observation vs CI for the mean
+fit_lm <- lm(y ~ x1, data = df)
+new <- data.frame(x1 = 50)                                 # << new x value
+predict(fit_lm, newdata = new, interval = "prediction", level = 0.95)
+predict(fit_lm, newdata = new, interval = "confidence", level = 0.95)
+```
+
+</details>
+
+[↑ top](#time-series)
+
 ### Granger causality
 
 | Use | H0 | Key assumptions | Read it |
@@ -257,6 +316,25 @@ forecast::accuracy(forecast::snaive(train, h = length(test)), test)  # benchmark
 ```r
 # train, test, fc from the ARIMA skeleton
 sqrt(mean((as.numeric(test) - as.numeric(fc$mean))^2))
+```
+
+</details>
+
+[↑ top](#time-series)
+
+### MAPE
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| mean absolute forecast error in % | – | y never zero or close to it | scale-free, so it compares series in different units; explodes near zero |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+# test, fc from the ARIMA skeleton
+actual <- as.numeric(test); pred <- as.numeric(fc$mean)
+mean(abs((actual - pred) / actual)) * 100
 ```
 
 </details>
