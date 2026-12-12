@@ -64,7 +64,7 @@ library(glmnet)
 
 # ---- settings: the only lines to change for new data ----
 df        <- df_bp
-target    <- "realSum"
+target    <- "realSum" # leave the target as numeric, NEVER FACTOR
 drop_cols <- c("id", "attr_index_norm", "rest_index_norm")
 # ----------------------------------------------------------
 
