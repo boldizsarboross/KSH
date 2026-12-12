@@ -205,6 +205,56 @@ pROC::coords(roc_obj, "best", best.method = "youden",
 #   when classes are unbalanced. 0.5 often predicts almost everything as the majority class.
 # - Caveats: AUC measures ranking (discrimination), not whether the probabilities are correct (calibration).
 #   AUC computed on the same data the model was fitted on is optimistic.
+
+
+# ==== HOW TO READ A LOGISTIC REGRESSION (glm, family = binomial) ====
+# y = 0/1 outcome; the model explains the log-odds of y = 1. Check in the codebook what 1 means.
+
+# ---- coefficients (summary(fit)) ----
+# Estimate     = change in the log-odds of y = 1 for +1 unit of x, other x held fixed.
+#                Sign is all you read directly: + raises the probability of y = 1, - lowers it.
+# Pr(>|z|)     = Wald test, H0: beta = 0. p < 0.05 -> x is related to y, given the other x.
+# (Intercept)  = log-odds when every x = 0. Usually meaningless (codes rarely start at 0); don't interpret.
+
+# ---- odds ratios: exp(coef), with CI (exp(cbind(OR = coef(fit), confint.default(fit)))) ----
+# OR > 1 -> higher odds of y = 1; OR < 1 -> lower odds; OR = 1 -> no effect.
+# % change in odds = (OR - 1) * 100:  OR 2.44 -> odds x 2.44 (+144%);  OR 0.61 -> odds 39% lower.
+# Binary x (e.g. sex 1/2):      "group 2 has (OR - 1)*100 % higher/lower odds than group 1, ceteris paribus."
+# Numeric x:                    "each +1 unit of x multiplies the odds by OR."
+# Categorical x (factor):       each level vs the REFERENCE level (the one missing from the output):
+#                               "level k has OR times the odds of the reference level."
+# CI contains 1                 -> not significant at 5% (matches p > 0.05).
+
+# ---- whole-model tests ----
+# Likelihood-ratio test (anova(fit0, fit, test = "Chisq")): H0 = predictors add nothing vs the null model.
+#   p < 0.05 -> the model explains y better than no predictors. Report chi2, df, p.
+# McFadden pseudo R2 = 1 - deviance / null deviance. NOT an OLS R2: 0.2-0.4 already counts as a good fit.
+# AIC: lower = better; compare only models with the same y and the same rows.
+
+# ---- prediction quality ----
+# AUC (pROC::auc): probability that a random y = 1 case gets a higher predicted p than a random y = 0 case.
+#   0.5 = coin flip, 0.7-0.8 acceptable, 0.8-0.9 excellent, > 0.9 outstanding (Hosmer-Lemeshow).
+#   Report with its CI (pROC::ci.auc).
+# Best cutoff (coords(..., "best", best.method = "youden")): threshold maximising sensitivity + specificity.
+#   Sensitivity = share of y = 1 cases correctly predicted; specificity = share of y = 0 correctly predicted.
+#   Default 0.5 is arbitrary; choose by which error costs more.
+# Confusion matrix / accuracy: compare accuracy with the majority-class share, otherwise it means nothing.
+
+# ---- odds vs probability ----
+# OR is about ODDS, not probability: "39% lower odds" is NOT "39 percentage points less likely".
+# Percentage points -> average marginal effects (marginaleffects::avg_slopes):
+#   AME 0.05 = +1 unit of x raises the probability of y = 1 by 5 percentage points on average.
+
+# ---- what to check / what the jury asks ----
+# 1. Ordinal codes entered as numbers (age group, education level) assume equal steps and a linear
+#    effect in log-odds. If the effect is likely non-linear (age vs employment), use factor(x).
+# 2. Effects are CONDITIONAL: "at the same <other x>". A region with a lower OR does not have a lower
+#    raw rate; compare with the raw shares (tapply(y, region, mean)) when you present it.
+# 3. Who is in the sample? (e.g. 18+ incl. pensioners and students changes what y = 1 vs 0 means.)
+# 4. Perfect separation: huge coefficients / SEs and a warning "fitted probabilities 0 or 1" -> merge
+#    categories or drop the x that separates.
+# 5. Rare outcome (few y = 1): about 10+ events per predictor needed; otherwise too many x for the data.
+# 6. Association, not causation.
 ```
 
 </details>
