@@ -14,6 +14,16 @@ Under the OLS assumptions the estimator is BLUE (Gauss-Markov). Heteroskedastici
 | [Interaction terms](#interaction-terms) | effect of x1 depends on x2 |
 | [Logistic regression](#logistic-regression) | binary y |
 | [Odds ratios and marginal effects (logit)](#odds-ratios-and-marginal-effects-logit) | translate logit coefficients into readable effects |
+| [Logit: direction and significance](#logit-direction-and-significance) | does x raise or lower the chance of y = 1 |
+| [Logit: strength of effect (odds ratios)](#logit-strength-of-effect-odds-ratios) | how big the effect is, on the odds scale |
+| [Logit: category vs category](#logit-category-vs-category) | compare levels of a categorical x, e.g. degree vs secondary |
+| [Logit: percentage-point effect](#logit-percentage-point-effect) | how many percentage points more likely y = 1 is for level B than for level A |
+| [Logit: same effect in two groups (interaction)](#logit-same-effect-in-two-groups-interaction) | is the effect of x the same for, e.g., men and women |
+| [Logit: model vs null (LR test)](#logit-model-vs-null-lr-test) | do the predictors explain y at all |
+| [Logit: goodness of fit (pseudo R2)](#logit-goodness-of-fit-pseudo-r2) | how well the model fits |
+| [Logit: discrimination (AUC)](#logit-discrimination-auc) | how well the model separates 1s from 0s |
+| [Logit: classification threshold (Youden)](#logit-classification-threshold-youden) | which probability cutoff to classify with |
+| [Logit: comparing models](#logit-comparing-models) | which of several logit models is better |
 | [Breusch-Pagan test](#breusch-pagan-test) | heteroskedasticity linked to the regressors |
 | [White test](#white-test) | general heteroskedasticity, incl. nonlinear forms |
 | [VIF](#vif) | multicollinearity |
@@ -279,6 +289,215 @@ library(marginaleffects)
 avg_slopes(fit)                                            # average marginal effects (probability scale 0-1)
 predictions(fit, newdata = datagrid(x1 = c(30, 50)))       # << predicted probabilities at chosen x values
 # avg_predictions(fit, by = "x")                           # << average probability by a categorical x
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: direction and significance
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| does x raise or lower the chance of y = 1 | βj = 0 (Wald z-test) | formula with column names and data = df (df$x in the formula breaks predict and marginaleffects) | sign: + raises P(y = 1), − lowers it; p < 0.05 = significant, other x held fixed |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+fit <- glm(y ~ x + x1 + x2, data = df, family = binomial)  # << formula; column names, not df$...
+summary(fit)
+round(coef(summary(fit))[, c("Estimate", "Pr(>|z|)")], 4)  # sign and p-value per x
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: strength of effect (odds ratios)
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| how big the effect is, on the odds scale | OR = 1 | from a fitted logit | OR 2.44 = odds × 2.44 (+144% odds); OR 0.61 = odds 39% lower; CI containing 1 = not significant |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+or <- exp(cbind(OR = coef(fit), confint.default(fit)))     # fit from Logit: direction and significance
+round(or, 3)
+round(100 * (or[, "OR"] - 1), 1)                           # % change in odds per +1 unit (or vs reference level)
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: category vs category
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| compare levels of a categorical x, e.g. degree vs secondary | level β = 0; LR test: x has no effect at all | ordinal codes entered as a factor (no equal-step assumption); the reference level is the comparison group | each OR = odds of that level relative to the reference level, other x held fixed |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+df$x <- factor(df$x)                                       # codes -> categories
+df$x <- relevel(df$x, ref = "secondary")                   # << reference level (the group you compare against)
+fit <- glm(y ~ x + x1 + x2, data = df, family = binomial)
+round(exp(cbind(OR = coef(fit), confint.default(fit))), 3) # each level vs the reference
+
+fit_wo <- glm(y ~ x1 + x2, data = df, family = binomial)   # same model without x (same rows!)
+anova(fit_wo, fit, test = "Chisq")                         # does x matter as a whole?
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: percentage-point effect
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| how many percentage points more likely y = 1 is for level B than for level A | pp difference = 0 | x as a factor; average over the real sample (counterfactual: everyone set to A, then to B) | "Y pp higher probability (Z% vs W%)", other x held as they are in the data |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+# fit with x as a factor (see Logit: category vs category)
+lv <- c("secondary", "degree")                             # << compare: from level, to level
+d0 <- df; d0$x <- factor(lv[1], levels = levels(df$x))     # everyone set to level A
+d1 <- df; d1$x <- factor(lv[2], levels = levels(df$x))     # everyone set to level B
+p0 <- mean(predict(fit, newdata = d0, type = "response"), na.rm = TRUE)
+p1 <- mean(predict(fit, newdata = d1, type = "response"), na.rm = TRUE)
+round(100 * c(p_A = p0, p_B = p1, pp_difference = p1 - p0), 1)
+
+marginaleffects::avg_comparisons(fit, variables = list(x = lv))   # same number with SE and CI (probability 0-1)
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: same effect in two groups (interaction)
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| is the effect of x the same for, e.g., men and women | LR test: the effect of x is the same in every group (interaction terms = 0) | group variable g as a factor; keep both main effects; compare in percentage points too | p < 0.05 = effect differs; exp(interaction β) = ratio of odds ratios; then show the pp effect per group |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+df$g <- factor(df$g)                                       # << g = group variable, e.g. sex
+fit_main <- glm(y ~ x + g + x1, data = df, family = binomial)
+fit_int  <- glm(y ~ x * g + x1, data = df, family = binomial)   # adds x:g
+anova(fit_main, fit_int, test = "Chisq")                   # H0: same effect of x in every group
+
+b <- coef(fit_int)
+round(exp(b[grepl(":", names(b))]), 3)                     # ratio of odds ratios, group k vs reference group
+
+marginaleffects::avg_comparisons(fit_int,                  # pp effect of x within each group
+  variables = list(x = c("secondary", "degree")), by = "g")   # << levels to compare
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: model vs null (LR test)
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| do the predictors explain y at all | all slopes = 0 | same rows in both models | p < 0.05 = model better than no predictors; report χ², df, p |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+fit0 <- glm(y ~ 1, data = df, family = binomial)           # null model
+anova(fit0, fit, test = "Chisq")                           # Deviance column = chi2, Df = df
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: goodness of fit (pseudo R2)
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| how well the model fits | – | not comparable with OLS R² | McFadden 0.2–0.4 already counts as a good fit |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+1 - fit$deviance / fit$null.deviance                       # McFadden pseudo R2
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: discrimination (AUC)
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| how well the model separates 1s from 0s | AUC = 0.5 | measures ranking, not calibration; optimistic on the data the model was fitted on | 0.5 random, 0.7–0.8 acceptable, 0.8–0.9 excellent; CI including 0.5 = no better than chance |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+roc_obj <- pROC::roc(fit$y, fitted(fit))                   # fit$y = outcome on the rows the model used
+pROC::auc(roc_obj)
+pROC::ci.auc(roc_obj)                                      # 95% CI (DeLong)
+plot(roc_obj, legacy.axes = TRUE, print.auc = TRUE)
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: classification threshold (Youden)
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| which probability cutoff to classify with | – | 0.5 is arbitrary, poor with unbalanced classes | cutoff maximising sensitivity + specificity; accuracy only means something above the majority-class share |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+best <- pROC::coords(roc_obj, "best", best.method = "youden",
+                     ret = c("threshold", "sensitivity", "specificity"))
+best
+cls <- as.integer(fitted(fit) > best$threshold[1])
+table(Predicted = cls, Actual = fit$y)                     # confusion matrix at that cutoff
+c(accuracy = mean(cls == fit$y), majority_share = max(mean(fit$y), 1 - mean(fit$y)))
+```
+
+</details>
+
+[↑ top](#regression)
+
+### Logit: comparing models
+
+| Use | H0 | Key assumptions | Read it |
+| --- | --- | --- | --- |
+| which of several logit models is better | LR test (nested): extra x add nothing | same y and same rows in every model | lower AIC / BIC = better; LR p < 0.05 = the bigger model is better |
+
+<details>
+<summary><b>R skeleton</b></summary>
+
+```r
+m1 <- glm(y ~ x1, data = df, family = binomial)            # << candidate models
+m2 <- glm(y ~ x1 + x2 + x, data = df, family = binomial)
+AIC(m1, m2); BIC(m1, m2)
+anova(m1, m2, test = "Chisq")                              # nested models only
 ```
 
 </details>
