@@ -12,7 +12,7 @@ With large n every normality test rejects on tiny deviations, so check the Q-Q p
 | [Two-sample t-test (Welch)](#two-sample-t-test-welch) | two independent group means |
 | [Cohen's d](#cohens-d) | size of a difference between two means, in SD units |
 | [Mann-Whitney U](#mann-whitney-u) | two independent groups when y is skewed or ordinal (t-test replacement) |
-| [Paired t-test](#paired-t-test) | same units measured twice |
+| [Paired t-test](#paired-t-test) | compare means among different groups (this can be before/after or male/female) |
 | [Wilcoxon signed-rank](#wilcoxon-signed-rank) | same units measured twice when differences are skewed (paired t-test replacement) |
 | [One-way ANOVA](#one-way-anova) | 3+ group means |
 | [Kruskal-Wallis](#kruskal-wallis) | 3+ groups when y is skewed or ordinal (one-way ANOVA replacement) |
