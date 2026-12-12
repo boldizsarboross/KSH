@@ -40,6 +40,10 @@ lmtest::coeftest(fit, vcov = sandwich::vcovHC(fit, type = "HC1"))
 # standardised coefficients (compare driver importance)
 fit_std <- lm(scale(y) ~ scale(x1) + scale(x2) + scale(x3), data = df)
 coef(fit_std)
+
+# Plotting
+plot(x, y)
+abline(lm(y ~ x), col = "red")
 ```
 
 </details>
