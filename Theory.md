@@ -32,18 +32,18 @@ Every unit starts as its own group. At each step, the two groups whose merge mak
 
 Spread inside the groups (within-cluster sum of squares):
 
-$$
+```math
 W = \sum_{c=1}^{k} \sum_{i \in c} \lVert x_i - \bar{x}_c \rVert^2
-$$
+```
 
 - $\bar{x}_c$ = centre (average) of group c
 - $\lVert x_i - \bar{x}_c \rVert^2$ = squared distance of unit i from its group's centre
 
 Cost of merging groups A and B (how much W grows):
 
-$$
+```math
 \Delta(A,B) = \frac{n_A \, n_B}{n_A + n_B} \, \lVert \bar{x}_A - \bar{x}_B \rVert^2
-$$
+```
 
 - $n_A, n_B$ = group sizes
 - Far-apart centres → expensive merge. Big groups → more expensive, so Ward prefers merging small groups first.
@@ -62,9 +62,9 @@ You choose k. The algorithm places k centres, puts each unit in the group of its
 
 k-means chooses the groups $C_1, \dots, C_k$ that minimise the spread inside them:
 
-$$
+```math
 \min_{C_1,\dots,C_k} \; \sum_{c=1}^{k} \sum_{i \in C_c} \lVert x_i - \mu_c \rVert^2
-$$
+```
 
 - $\mu_c$ = centre of group c (the average of its units)
 - Same quantity Ward keeps small, but k-means optimises it directly for a fixed k.
@@ -84,9 +84,9 @@ For each unit: how close is it to the other units in its own group, compared wit
 <details>
 <summary><b>Formula</b></summary>
 
-$$
+```math
 s(i) = \frac{b(i) - a(i)}{\max\{a(i),\, b(i)\}}
-$$
+```
 
 - $a(i)$ = average distance from unit i to the other units in its own group (small = tight group)
 - $b(i)$ = average distance from unit i to the units of the nearest other group (large = well separated)
@@ -103,9 +103,9 @@ Groups always get tighter as you add more of them, even in data with no real gro
 <details>
 <summary><b>Formula</b></summary>
 
-$$
+```math
 \text{Gap}(k) = \frac{1}{B}\sum_{b=1}^{B} \log W_k^{*b} \; - \; \log W_k
-$$
+```
 
 - $W_k$ = spread inside the k groups in your data (within-cluster sum of squares)
 - $W_k^{*b}$ = the same for fake data set b, drawn with no groups; B = number of fake data sets
@@ -113,9 +113,9 @@ $$
 
 Choice of k: the smallest k with
 
-$$
+```math
 \text{Gap}(k) \ge \text{Gap}(k+1) - s_{k+1}
-$$
+```
 
 - $s_{k+1}$ = simulation error of Gap(k+1) (standard deviation over the fake data sets, slightly inflated)
 
@@ -132,9 +132,9 @@ Measures whether a cluster is real or an accident of this particular sample. The
 
 Overlap of two groups A and B:
 
-$$
+```math
 J(A,B) = \frac{|A \cap B|}{|A \cup B|}
-$$
+```
 
 - $|A \cap B|$ = number of units in both groups
 - $|A \cup B|$ = number of units in at least one of them
@@ -142,9 +142,9 @@ $$
 
 Stability of cluster A: in each bootstrap redraw b, find the new cluster most similar to A and record that J. Average over the B redraws:
 
-$$
+```math
 \bar{J}(A) = \frac{1}{B}\sum_{b=1}^{B} \max_{C \text{ in redraw } b} J(A, C)
-$$
+```
 
 </details>
 
@@ -157,9 +157,9 @@ Ordinary regression, plus a penalty for large coefficients. All coefficients are
 <details>
 <summary><b>Formula</b></summary>
 
-$$
+```math
 \hat\beta^{\text{ridge}} = \arg\min_{\beta} \; \sum_{i=1}^{n} (y_i - x_i^\top \beta)^2 \; + \; \lambda \sum_{j=1}^{p} \beta_j^2
-$$
+```
 
 - First part = the usual OLS error (fit the data)
 - Second part = penalty: sum of squared coefficients
@@ -177,9 +177,9 @@ Like ridge, but the penalty is on the absolute size of the coefficients. The dif
 <details>
 <summary><b>Formula</b></summary>
 
-$$
+```math
 \hat\beta^{\text{lasso}} = \arg\min_{\beta} \; \sum_{i=1}^{n} (y_i - x_i^\top \beta)^2 \; + \; \lambda \sum_{j=1}^{p} |\beta_j|
-$$
+```
 
 - Same as ridge, but the penalty is the sum of absolute values $|\beta_j|$
 - Why exact zeros: the absolute-value penalty has a sharp corner at 0, so the best solution often lands exactly there. The squared penalty of ridge is smooth at 0, so coefficients only get small.
@@ -200,25 +200,25 @@ At each split the tree tries every variable and every cut-off, and picks the one
 
 Regression: impurity = squared errors around the leaf averages
 
-$$
+```math
 \text{SSE} = \sum_{i \in L} (y_i - \bar{y}_L)^2 + \sum_{i \in R} (y_i - \bar{y}_R)^2
-$$
+```
 
 - L, R = the two parts after the split; $\bar{y}_L, \bar{y}_R$ = their averages
 
 Classification: Gini impurity of a node
 
-$$
+```math
 G = 1 - \sum_{c} p_c^2
-$$
+```
 
 - $p_c$ = share of class c in the node. G = 0 means the node is pure (one class only).
 
 Pruning (cost-complexity): keep the tree T that minimises
 
-$$
+```math
 \text{Error}(T) + \alpha \cdot |T|
-$$
+```
 
 - |T| = number of leaves; α (`cp` in rpart) = price of each extra leaf, chosen by cross-validation
 
@@ -235,24 +235,24 @@ Hundreds of decision trees, each grown on a random redraw of the data, and at ea
 
 Prediction = average of the B trees:
 
-$$
+```math
 \hat{f}(x) = \frac{1}{B} \sum_{b=1}^{B} T_b(x)
-$$
+```
 
 Why averaging helps: if each tree has variance $\sigma^2$ and trees are correlated by ρ,
 
-$$
+```math
 \text{Var}\big(\hat f(x)\big) = \rho\,\sigma^2 + \frac{1-\rho}{B}\,\sigma^2
-$$
+```
 
 - More trees (B) kill the second part. Random variable subsets lower ρ, which shrinks the first part.
 - mtry = number of variables tried at each split (default p/3 for regression, √p for classification)
 
 Out-of-bag share: the chance that a row is never drawn in a bootstrap sample of size n is
 
-$$
+```math
 \left(1 - \tfrac{1}{n}\right)^n \approx e^{-1} \approx 0.37
-$$
+```
 
 </details>
 
@@ -267,18 +267,18 @@ Gradient boosting: trees are added one after another, and each new tree is train
 
 The model is built step by step:
 
-$$
+```math
 F_m(x) = F_{m-1}(x) + \eta \, f_m(x)
-$$
+```
 
 - $F_{m-1}$ = the model so far; $f_m$ = the new small tree; η = learning rate (e.g. 0.05)
 - With squared error, $f_m$ is fitted to the current residuals $y_i - F_{m-1}(x_i)$, literally "the errors so far". With other losses it fits their gradient, hence the name.
 
 XGBoost adds a penalty on complex trees:
 
-$$
+```math
 \text{Objective} = \sum_{i=1}^{n} \ell\big(y_i, \hat y_i\big) + \sum_{m} \left( \gamma\, T_m + \tfrac{1}{2}\lambda \sum_{j} w_{mj}^2 \right)
-$$
+```
 
 - ℓ = loss (squared error, log-loss for 0/1 outcomes)
 - $T_m$ = number of leaves of tree m; $w_{mj}$ = its leaf values; γ, λ = penalty strengths
@@ -296,9 +296,9 @@ Shows which variables a model relies on most for its predictions. **Permutation 
 
 Permutation importance of variable j:
 
-$$
+```math
 \text{VI}_j = \text{Error}\big(\text{data with } x_j \text{ shuffled}\big) - \text{Error}\big(\text{original data}\big)
-$$
+```
 
 - VI close to 0 = the model does not need $x_j$
 
@@ -306,9 +306,9 @@ Impurity (gain) importance in trees = total impurity reduction from all splits o
 
 SHAP: each prediction = average prediction + one contribution per variable
 
-$$
+```math
 \hat f(x_i) = \phi_0 + \sum_{j=1}^{p} \phi_{ij}
-$$
+```
 
 - $\phi_0$ = average prediction over the data
 - $\phi_{ij}$ = how much variable j pushes unit i's prediction up (+) or down (−)
@@ -325,9 +325,9 @@ A fair test of how well a model predicts new data. The data are split into k equ
 <details>
 <summary><b>Formula</b></summary>
 
-$$
+```math
 \text{CV}_{(k)} = \frac{1}{k} \sum_{f=1}^{k} \text{Error}_f
-$$
+```
 
 - $\text{Error}_f$ = error (e.g. MSE) on fold f, using the model trained on the other k − 1 folds
 - e.g. $\text{MSE}_f = \frac{1}{n_f}\sum_{i \in f} (y_i - \hat y_i)^2$, with $n_f$ = number of units in fold f
