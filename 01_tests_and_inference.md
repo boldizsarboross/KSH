@@ -165,7 +165,9 @@ effectsize::rank_biserial(y ~ x, data = df)                # effect size: -1 to 
 <summary><b>R skeleton</b></summary>
 
 ```r
-t.test(df$y_after, df$y_before, paired = TRUE)             # << two measurements of y, same units, same row order
+t.test(df$y_after, df$y_before, paired = TRUE) # , alternative = "greater"             # << two measurements of y, same units, same row order
+
+# it says: first term - second term
 ```
 
 </details>
