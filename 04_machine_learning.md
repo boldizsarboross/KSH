@@ -59,32 +59,57 @@ sqrt(mean((df$y[-idx] - pred)^2))                          # test RMSE
 <summary><b>R skeleton</b></summary>
 
 ```r
-# Lasso regression
+# Lasso regression: train/test split + k-fold CV on the training set
 library(glmnet)
 
 # ---- settings: the only lines to change for new data ----
-df        <- df_bp
-target    <- "realSum" # leave the target as numeric, NEVER FACTOR
-drop_cols <- c("id", "attr_index_norm", "rest_index_norm")
+df           <- df_40
+target       <- "EGYER"
+drop_cols    <- c()          # e.g. c("NEME") or c("id")
+interactions <- F         # TRUE = all pairwise interactions (.^2), FALSE = main effects only
+holdout_frac <- 0.2          # share of rows held out for the final test, between 0 and 1
+nfolds       <- 10           # folds for CV inside the training set
+seed         <- 42
+alpha        <- 1           # 1 for lasso, 0 for ridge
 # ----------------------------------------------------------
 
-df <- df[, !names(df) %in% drop_cols]
-df <- na.omit(df)                                            # keeps x and y aligned
+df   <- df[, setdiff(names(df), drop_cols), drop = FALSE]
+df   <- na.omit(df)
+form <- as.formula(paste(target, "~", if (interactions) ".^2" else "."))
 
-x <- model.matrix(reformulate(".", response = target), data = df)[, -1]
-x <- x[, apply(x, 2, sd) > 0, drop = FALSE]                  # drop constant columns
-x <- scale(x)                                                # standardize x once, here
-y <- df[[target]]
+# design matrix built on all rows, so factor levels match in train and test
+mm  <- model.matrix(form, data = df)
+asg <- attr(mm, "assign")[-1]                         # which term each column belongs to
+X   <- mm[, -1, drop = FALSE]
+y   <- df[[target]]
+term_labels <- attr(terms(form, data = df), "term.labels")
 
-# choosing lambda: 10-fold CV over a lambda grid
-set.seed(42)
-cv  <- cv.glmnet(x, y, alpha = 1, nfolds = 10, standardize = FALSE)
+# split
+set.seed(seed)
+n       <- nrow(X)
+test_id <- sample(n, size = round(holdout_frac * n))
+X_tr <- X[-test_id, , drop = FALSE]; y_tr <- y[-test_id]
+X_te <- X[ test_id, , drop = FALSE]; y_te <- y[ test_id]
+
+# drop columns constant in the training set
+keep <- apply(X_tr, 2, sd) > 0
+X_tr <- X_tr[, keep, drop = FALSE]; X_te <- X_te[, keep, drop = FALSE]; asg <- asg[keep]
+
+# standardize with training means/SDs only, then apply them to test
+mu   <- colMeans(X_tr)
+sdv  <- apply(X_tr, 2, sd)
+x_tr <- scale(X_tr, center = mu, scale = sdv)
+x_te <- scale(X_te, center = mu, scale = sdv)
+
+cat("train:", nrow(x_tr), "| test:", nrow(x_te), "| predictors:", ncol(x_tr), "\n")
+
+# choosing lambda: k-fold CV on the training set only
+set.seed(seed)
+cv  <- cv.glmnet(x_tr, y_tr, alpha = alpha, nfolds = nfolds, standardize = FALSE)
 fit <- cv$glmnet.fit
 
-plot(cv)                                          # CV error vs log(lambda); dashed lines = lambda.min, lambda.1se
-cv$lambda.min                                     # lowest CV error
-cv$lambda.1se                                     # sparser, within 1 SE of the minimum
-print(cv)                                         # lambdas, nonzero count, CV error
+plot(cv)                                              # CV error vs log(lambda)
+print(cv)                                             # lambda.min / lambda.1se, nonzero count, CV error
 
 # regularization path plot
 B    <- as.matrix(fit$beta)
@@ -93,17 +118,56 @@ matplot(log(fit$lambda), t(B), type = "l", lty = 1, lwd = 2, col = cols,
         xlab = "log(lambda)", ylab = "Standardized coefficient",
         main = "LASSO regularization path")
 abline(h = 0, col = "grey")
-abline(v = log(cv$lambda.min), lty = 2)
-legend("bottomright", legend = rownames(B), col = cols, lty = 1, lwd = 2, cex = 0.6)
+abline(v = log(c(cv$lambda.min, cv$lambda.1se)), lty = 2)
+if (nrow(B) <= 25) legend("bottomright", legend = rownames(B), col = cols, lty = 1, lwd = 2, cex = 0.6)
 
-# final model at the chosen lambda
-lasso_model <- glmnet(x, y, alpha = 1, lambda = cv$lambda.min, standardize = FALSE)
+# coefficients at a chosen lambda
+coef_tab <- function(s) {
+  b <- as.matrix(coef(cv, s = s))[-1, 1]
+  cbind(standardized = b, original_units = b / sdv)   # original units: per unit of x; dummy = difference vs reference
+}
+b_min <- coef_tab("lambda.min")
+b_1se <- coef_tab("lambda.1se")
+round(b_min[b_min[, 1] != 0, , drop = FALSE], 3)      # nonzero coefficients at lambda.min
+cat("nonzero at lambda.min:", sum(b_min[, 1] != 0), "| at lambda.1se:", sum(b_1se[, 1] != 0), "\n")
 
-b    <- coef(lasso_model)[-1, 1]
-orig <- b / attr(x, "scaled:scale")               # per unit of x; dummies = group difference vs reference
-round(cbind(standardized = b, original_units = orig), 3)
-lasso_model$dev.ratio                             # in-sample R2, comparable to lm's
-lasso_model$df                                    # number of selected variables
+# terms dropped entirely (every dummy of the term is zero)
+term_kept <- tapply(b_min[, 1] != 0, term_labels[asg], any)
+cat("dropped entirely at lambda.min:\n"); print(names(term_kept)[!term_kept])
+
+# in-sample R2 on the training set at lambda.min
+fit$dev.ratio[which.min(abs(fit$lambda - cv$lambda.min))]
+
+# ---- final evaluation on the held-out test set ----
+metrics <- function(pred) c(
+  RMSE = sqrt(mean((y_te - pred)^2)),
+  MAE  = mean(abs(y_te - pred)),
+  R2   = 1 - sum((y_te - pred)^2) / sum((y_te - mean(y_tr))^2)   # out-of-sample R2 vs training mean
+)
+
+pred_min  <- as.numeric(predict(cv, newx = x_te, s = "lambda.min"))
+pred_1se  <- as.numeric(predict(cv, newx = x_te, s = "lambda.1se"))
+
+ols       <- lm.fit(cbind(1, x_tr), y_tr)                 # unpenalized benchmark
+beta_ols  <- ols$coefficients; beta_ols[is.na(beta_ols)] <- 0
+pred_ols  <- as.numeric(cbind(1, x_te) %*% beta_ols)
+
+pred_mean <- rep(mean(y_tr), length(y_te))                # naive benchmark
+
+round(rbind(mean_baseline = metrics(pred_mean),
+            OLS           = metrics(pred_ols),
+            lasso_min     = metrics(pred_min),
+            lasso_1se     = metrics(pred_1se)), 3)
+
+lasso_model <- glmnet(x_tr, y_tr, alpha = alpha, lambda = cv$lambda.min, standardize = FALSE)  # final model
+
+# coefficient table at lambda.min (already in the script)
+round(b_min[b_min[, 1] != 0, , drop = FALSE], 3)
+
+# post-lasso OLS: refit plain OLS on the columns the lasso kept (original units)
+sel  <- rownames(b_min)[b_min[, 1] != 0]
+post <- lm(y_tr ~ ., data = data.frame(X_tr[, sel, drop = FALSE], check.names = FALSE))
+summary(post)
 ```
 
 </details>
