@@ -217,7 +217,8 @@ pROC::coords(roc_obj, "best", best.method = "youden",
 # (Intercept)  = log-odds when every x = 0. Usually meaningless (codes rarely start at 0); don't interpret.
 
 # ---- odds ratios: exp(coef), with CI (exp(cbind(OR = coef(fit), confint.default(fit)))) ----
-# OR > 1 -> higher odds of y = 1; OR < 1 -> lower odds; OR = 1 -> no effect.
+# OR is odds ratio -> probability / (1 - probability)
+# OR > 1 -> higher odds of y = 1; OR < 1 -> lower odds; OR = 1 -> no effect. 
 # % change in odds = (OR - 1) * 100:  OR 2.44 -> odds x 2.44 (+144%);  OR 0.61 -> odds 39% lower.
 # Binary x (e.g. sex 1/2):      "group 2 has (OR - 1)*100 % higher/lower odds than group 1, ceteris paribus."
 # Numeric x:                    "each +1 unit of x multiplies the odds by OR."
