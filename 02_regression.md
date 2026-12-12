@@ -184,7 +184,27 @@ anova(fit0, fit, test = "Chisq")                           # likelihood-ratio te
 
 1 - fit$deviance / fit$null.deviance                       # McFadden pseudo R2
 marginaleffects::avg_slopes(fit)                           # average marginal effects (probability points)
-pROC::auc(df$y, fitted(fit))                               # AUC
+
+# ---- ROC curve ----
+roc_obj <- pROC::roc(df$y, fitted(fit))
+pROC::auc(roc_obj)                                         # AUC
+pROC::ci.auc(roc_obj)                                      # 95% CI for AUC (DeLong)
+plot(roc_obj, legacy.axes = TRUE, print.auc = TRUE,
+     main = "ROC curve")                                   # x = 1 - specificity, y = sensitivity
+pROC::coords(roc_obj, "best", best.method = "youden",
+             ret = c("threshold", "sensitivity", "specificity"))  # best cutoff
+
+# How to read it:
+# - Each point on the curve is one classification cutoff p*: predict "yes" if fitted prob > p*.
+#   y-axis = sensitivity (share of true 1s caught), x-axis = 1 - specificity (share of 0s falsely flagged).
+# - Diagonal line = random guessing. The further the curve bows toward the top-left corner, the better.
+# - AUC = probability that a randomly chosen 1 gets a higher predicted prob than a randomly chosen 0.
+#   0.5 none | 0.6-0.7 poor | 0.7-0.8 acceptable | 0.8-0.9 excellent | >0.9 outstanding (Hosmer-Lemeshow)
+#   If the CI includes 0.5, the model does not discriminate better than chance.
+# - Youden cutoff maximises sensitivity + specificity - 1. Use it instead of the default 0.5
+#   when classes are unbalanced. 0.5 often predicts almost everything as the majority class.
+# - Caveats: AUC measures ranking (discrimination), not whether the probabilities are correct (calibration).
+#   AUC computed on the same data the model was fitted on is optimistic.
 ```
 
 </details>
