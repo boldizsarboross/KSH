@@ -91,7 +91,13 @@ df_bp$realSum_z <- as.numeric(scale(df_bp$realSum))
 
 # drop NAs
 
-df_bp <- na.omit(df_bp) 
+df_bp <- na.omit(df_bp)
+
+
+# check where a model has large residuals, where the fit is the worst.
+
+plot(model_2$residuals, col = df$settlement_type)
+legend("topright", legend = levels(df$settlement_type), col = seq_along(levels(df$settlement_type)), pch = 16)
 ```
 
 </details>
