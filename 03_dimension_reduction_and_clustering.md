@@ -25,14 +25,71 @@ PCA summarises total variance; factor analysis models only the shared variance b
 <summary><b>R skeleton</b></summary>
 
 ```r
-X <- df[, c("x1", "x2", "x3", "x4")]                       # << numeric x variables
-pca <- prcomp(X, center = TRUE, scale. = TRUE)
-summary(pca)                                               # variance explained, cumulative
-pca$sdev^2                                                 # eigenvalues: keep > 1
-screeplot(pca, type = "lines")
-round(pca$rotation[, 1:2], 2)                              # << loadings of first k components
-scores <- pca$x[, 1:2]                                     # << component scores for later models
-biplot(pca)
+# PCA
+
+# ==== PCA: checks, variance plot, which columns make up each PC ====
+
+##############################################################################################
+cols  <- 2:131        ###### columns to use: positions (2:131) or names (c("a", "b"))
+n_pc  <- 22           ###### how many PCs to plot and decompose
+top_m <- 10           ###### how many columns to list per PC (largest loadings)
+##############################################################################################
+
+X <- df[, cols, drop = FALSE]
+
+# ---- 1. find and drop problematic columns (these are what make prcomp fail) ----
+not_num <- names(X)[!vapply(X, is.numeric, logical(1))]
+if (length(not_num)) message("Dropped, not numeric: ", paste(not_num, collapse = ", "))
+X <- X[, setdiff(names(X), not_num), drop = FALSE]
+
+has_na <- names(X)[vapply(X, function(v) any(!is.finite(v)), logical(1))]
+if (length(has_na)) message("Columns with NA / Inf (rows with them are dropped): ", paste(has_na, collapse = ", "))
+X <- X[apply(X, 1, function(r) all(is.finite(r))), , drop = FALSE]
+message("Rows used: ", nrow(X), " of ", nrow(df))
+
+constant <- names(X)[vapply(X, function(v) !isTRUE(sd(v) > 0), logical(1))]
+if (length(constant)) message("Dropped, constant (zero variance): ", paste(constant, collapse = ", "))
+X <- X[, setdiff(names(X), constant), drop = FALSE]
+
+# ---- 2. PCA ----
+pca  <- prcomp(X, center = TRUE, scale. = TRUE)
+n_pc <- min(n_pc, length(pca$sdev))
+ve   <- 100 * pca$sdev^2 / sum(pca$sdev^2)              # % of total variance per PC
+
+barplot(ve[1:n_pc], names.arg = paste0("PC", 1:n_pc), col = "#1C75BC", border = NA,
+        ylim = c(0, max(ve) * 1.1), las = 2,
+        xlab = "", ylab = "Variance explained (%)")
+
+round(data.frame(variance_pct = ve, cumulative_pct = cumsum(ve), eigenvalue = pca$sdev^2)[1:n_pc, ], 2)
+
+# ---- 3. which columns make up each PC (largest absolute loadings) ----
+L <- pca$rotation[, 1:n_pc, drop = FALSE]
+for (j in 1:n_pc) {
+  o <- order(-abs(L[, j]))[1:min(top_m, nrow(L))]
+  cat("\n", colnames(L)[j], " (", round(ve[j], 1), "% of variance)\n", sep = "")
+  print(round(L[o, j], 2))
+}
+
+# each column -> the PC it loads on most
+best <- apply(abs(L), 1, which.max)
+main_pc <- data.frame(column = rownames(L), main_pc = colnames(L)[best],
+                      loading = round(L[cbind(seq_len(nrow(L)), best)], 2))
+main_pc[order(best, -abs(main_pc$loading)), ]
+
+# ---- 4. plot: which columns make up each PC (one plot per PC) ----
+plot_pcs <- 1:4                                            ###### which PCs to plot
+for (j in plot_pcs[plot_pcs <= n_pc]) {
+  o <- order(abs(L[, j]))                                  # smallest first -> largest ends on top
+  o <- tail(o, min(top_m, nrow(L)))
+  old <- par(mar = c(4, max(4, 0.5 * max(nchar(rownames(L)[o]))), 3, 1))
+  barplot(L[o, j], horiz = TRUE, las = 1, border = NA,
+          col = ifelse(L[o, j] > 0, "#1C75BC", "#C0392B"),
+          main = paste0("PC", j, " (", round(ve[j], 1), "% of variance)"),
+          xlab = "Loading", xlim = c(-1, 1) * max(abs(L[o, j])) * 1.05)
+  abline(v = 0, col = "grey40")
+  par(old)
+}
+
 ```
 
 </details>
