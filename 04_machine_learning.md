@@ -404,29 +404,221 @@ y = log income per taxpayer (thousand HUF), regression tree (`anova`), 1,658 tra
 
 | Use | H0 | Key assumptions | Read it |
 | --- | --- | --- | --- |
-| average of many trees on bootstrap samples with random feature subsets | – | as trees | strong default; out-of-bag error; permutation feature importance |
+| average of many trees on bootstrap samples with random feature subsets | – | no distributional assumptions; no logging or scaling of x; log y if strongly skewed; no NAs and factors with ≤ 53 levels (the skeleton handles both); drop columns that leak y | OOB and test R² = out-of-sample fit; importance = how much the model relies on x, not its effect; partial dependence = direction and shape |
 
 <details>
 <summary><b>R skeleton</b></summary>
 
 ```r
-library(randomForest)
-set.seed(42)
-idx <- sample(nrow(df), floor(0.8 * nrow(df)))             # << train share
-train <- df[idx, ]; test <- df[-idx, ]
-# classification: train$y <- factor(train$y)
+# ==== Random forest: robust prep, fit, test-set evaluation, importance plot ====
+library(randomForest); library(ggplot2)
 
-rf <- randomForest(y ~ ., data = train,
-                   ntree = 500,                            # << number of trees
-                   mtry = floor((ncol(train) - 1) / 3),    # << x per split: p/3 regression, sqrt(p) classification
-                   nodesize = 5,                           # << min obs per leaf
-                   importance = TRUE)
-rf                                                         # out-of-bag error
-importance(rf)
-varImpPlot(rf)
+##############################################################################################
+######################           INPUTS: CHANGE ONLY THIS BLOCK           ####################
+##############################################################################################
+target     <- "y"              ###### outcome column; numeric -> regression, factor/text/0-1 -> classification
+force_type <- NULL             ###### NULL = automatic; "regression" or "classification" to override
+drop_cols  <- c("id")          ###### IDs and every column that leaks the answer (e.g. y in other units)
+max_na     <- 0.2              ###### drop predictor columns with more than this share of NAs
+train_frac <- 0.8              ###### share of rows used for training
+ntree      <- 500              ###### number of trees
+node_size  <- 5                ###### minimum observations per leaf
+top_n      <- 15               ###### variables shown in the importance plot
+seed       <- 42
+##############################################################################################
+##############################  NOTHING TO CHANGE BELOW THIS LINE  ###########################
+##############################################################################################
 
-pred <- predict(rf, newdata = test)
+d <- df[, setdiff(names(df), drop_cols), drop = FALSE]
+d <- d[!is.na(d[[target]]), , drop = FALSE]
+
+# predictor columns with many NAs are dropped (randomForest refuses NAs)
+na_share <- vapply(d, function(v) mean(is.na(v)), numeric(1))
+too_na <- setdiff(names(na_share)[na_share > max_na], target)
+if (length(too_na)) message("Dropped, more than ", 100 * max_na, "% missing: ", paste(too_na, collapse = ", "))
+d <- d[, setdiff(names(d), too_na), drop = FALSE]
+
+# text/logical -> factor; factors with > 53 levels are dropped (randomForest limit)
+for (v in names(d)) if (is.character(d[[v]]) || is.logical(d[[v]])) d[[v]] <- factor(d[[v]])
+big_f <- setdiff(names(d)[vapply(d, function(v) is.factor(v) && nlevels(v) > 53, logical(1))], target)
+if (length(big_f)) message("Dropped, more than 53 categories: ", paste(big_f, collapse = ", "))
+d <- d[, setdiff(names(d), big_f), drop = FALSE]
+
+# remaining NAs: drop those rows
+n0 <- nrow(d); d <- na.omit(d)
+if (nrow(d) < n0) message("Dropped ", n0 - nrow(d), " rows with missing values (", nrow(d), " left)")
+
+# regression or classification?
+yv <- d[[target]]
+type <- if (!is.null(force_type)) force_type else
+  if (is.factor(yv) || length(unique(yv)) <= 2) "classification" else "regression"
+if (type == "classification") d[[target]] <- factor(d[[target]])
+message("Random forest type: ", type)
+
+# split
+set.seed(seed)
+idx   <- sample(nrow(d), floor(train_frac * nrow(d)))
+train <- d[idx, , drop = FALSE]; test <- d[-idx, , drop = FALSE]
+
+# fit (x / y interface: no formula, so no train$ pitfalls)
+p    <- ncol(train) - 1
+mtry <- if (type == "regression") max(1, floor(p / 3)) else max(1, floor(sqrt(p)))
+set.seed(seed)
+rf <- randomForest(x = train[, setdiff(names(train), target), drop = FALSE], y = train[[target]],
+                   ntree = ntree, mtry = mtry, nodesize = node_size, importance = TRUE)
+print(rf)                                                  # out-of-bag error
+
+# ---- test-set evaluation ----
+pred <- predict(rf, newdata = test[, setdiff(names(test), target), drop = FALSE])
+if (type == "classification") {
+  print(table(Predicted = pred, Actual = test[[target]]))
+  cat("Test accuracy:", round(mean(pred == test[[target]]), 3),
+      "| majority-class baseline:", round(max(prop.table(table(test[[target]]))), 3), "\n")
+} else {
+  y_te <- test[[target]]
+  r2 <- 1 - sum((y_te - pred)^2) / sum((y_te - mean(train[[target]]))^2)
+  cat("Test RMSE:", round(sqrt(mean((y_te - pred)^2)), 4), "| test R2:", round(r2, 3), "\n")
+}
+
+# ---- importance plot (permutation importance: how much worse the model gets without the variable) ----
+imp <- importance(rf, type = 1)                             # %IncMSE (regression) / MeanDecreaseAccuracy (class)
+imp <- data.frame(variable = rownames(imp), value = imp[, 1])
+imp <- imp[order(-imp$value), ][seq_len(min(top_n, nrow(imp))), ]
+imp$variable <- factor(imp$variable, levels = rev(imp$variable))
+
+if (nrow(imp) > 1 && imp$value[1] > 2.5 * max(imp$value[2], 1e-9))
+  message("Warning: '", imp$variable[1], "' dominates the importance. Check it does not leak the outcome.")
+if (type == "regression" && r2 > 0.98) message("Warning: test R2 above 0.98, check for leakage.")
+
+imp_lab <- if (type == "regression") "Increase in MSE when shuffled (%)" else "Decrease in accuracy when shuffled"
+p_imp <- ggplot(imp, aes(x = value, y = variable)) +
+  geom_col(fill = "#1C75BC", width = 0.7) +
+  geom_text(aes(label = round(value, 1)), hjust = -0.2, size = 3.3, colour = "#1F2933") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(x = imp_lab, y = NULL, title = "Which variables drive the random forest",
+       subtitle = paste0("Top ", nrow(imp), " of ", p, " variables, permutation importance")) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold", colour = "#0B2A4A"))
+print(p_imp)
+
+# ---- direction and shape: partial dependence for the top variables (the forest's "coefficients") ----
+n_pd <- 3                                                    ###### how many top variables to plot
+X_tr <- train[, setdiff(names(train), target), drop = FALSE]
+pd_vars <- as.character(imp$variable)                 # rows already sorted, most important first
+pd_vars <- head(pd_vars[vapply(X_tr[pd_vars], is.numeric, logical(1))], n_pd)
+old <- par(mfrow = c(1, max(1, length(pd_vars))), mar = c(4, 4, 3, 1))
+for (v in pd_vars) {
+  pd <- eval(bquote(partialPlot(rf, pred.data = X_tr, x.var = .(v), plot = FALSE,
+                                which.class = if (type == "classification") levels(train[[target]])[2])))
+  plot(pd$x, pd$y, type = "l", lwd = 2, col = "#1C75BC", xlab = v,
+       ylab = if (type == "regression") paste("predicted", target) else "logit of class 2",
+       main = v)
+}
+par(old)
 ```
+
+</details>
+
+<details>
+<summary><b>Regression vs classification forest</b></summary>
+
+| | Regression forest | Classification forest |
+| --- | --- | --- |
+| y is | a number | a category (factor; 0/1 is turned into a factor by the skeleton) |
+| Each tree predicts | the average y in its leaf | the majority class in its leaf |
+| The forest predicts | the **average** of the 500 tree predictions | the **majority vote**; vote shares = class probabilities (`type = "prob"`) |
+| Variables tried per split (`mtry`) | p / 3 | √p |
+| `print(rf)` shows (out-of-bag) | mean of squared residuals, **% Var explained** | **OOB error rate**, confusion matrix |
+| Importance in the plot | %IncMSE: how much the error grows when x is shuffled | MeanDecreaseAccuracy: how much accuracy drops when x is shuffled |
+| Test-set metric | RMSE, out-of-sample R² | accuracy vs majority-class baseline, confusion matrix |
+
+</details>
+
+<details>
+<summary><b>Good to know</b></summary>
+
+- **No coefficients.** 500 trees each split differently and the forest averages them: there is no single "+1 unit of x → +β in y", no sign and no p-value. Importance ranks how much the forest **relies** on x; partial dependence shows the **direction and shape**.
+- **Skewed y: log it; skewed x: irrelevant.** Same as for a single tree: splits minimise squared error on y, so a skewed y lets a few large values dominate; logging x never changes a split.
+- **Correlated variables share importance.** Tertiary vs primary-only, unemployment vs employment measure the same thing, so the credit is split between them and each looks less important than the underlying factor. Read them as pairs.
+- **Importance is not causality.** A variable can rank high because it is a symptom of y (cars per 1000, dwelling prices for income): that is leakage, not a driver.
+- **Leakage alarm.** The skeleton warns if test R² > 0.98 or one variable is 2.5× more important than the next. Take the warning seriously.
+- **What the skeleton does to the data:** drops `drop_cols`, drops predictor columns with more than 20% NAs (by name, before removing rows), turns text into factors, drops factors with more than 53 categories (IDs), then removes the remaining incomplete rows. Read its messages.
+- **Tuning:** more trees never hurt, they only take longer; `mtry` matters most. Use the node purity measure (`IncNodePurity`) only as a second opinion: it favours variables with many distinct values.
+- **vs OLS:** explain with OLS (signs, sizes, tests), use the forest as an accuracy benchmark on the same test set. Clearly better forest → OLS misses nonlinearities or interactions; partial dependence shows where.
+
+</details>
+
+<details>
+<summary><b>How to read the output (regression, classification, logged y)</b></summary>
+
+**`print(rf)`**
+- Regression: *Mean of squared residuals* and *% Var explained* are **out-of-bag**: each row is predicted only by the trees that did not see it. % Var explained is an out-of-sample R².
+- Classification: *OOB estimate of error rate* = share misclassified out of sample; the confusion matrix shows `class.error` per class (a low overall error can hide a class that is almost never caught).
+
+**Test-set lines**
+- Regression: test RMSE in units of y, test R² against the training mean.
+- Classification: test accuracy and the majority-class baseline (predict the most common class for everyone). Accuracy only means something above the baseline.
+
+**Importance chart**
+- Bar = how much worse predictions get when that variable is shuffled (its link to y is broken).
+- Long bar = the forest relies on it a lot. It says nothing about direction or size of the effect.
+
+**Partial dependence plots** (last block of the skeleton)
+- The forest's average prediction as one variable changes, everything else as in the data.
+- Rising line = higher x goes with higher predicted y; flat line = no effect in that range; a bend or step = nonlinearity or threshold.
+- Classification: y-axis is on the logit scale of the second class (e.g. `1` = declined); up = more likely.
+
+**y logged**
+- RMSE is in log points: **100 · (exp(RMSE) − 1)** = typical % error. RMSE 0.069 → predictions typically about 7% off.
+- Partial dependence differences: **100 · (exp(Δ) − 1)** %. A rise from 7.95 to 8.30 → 100 · (exp(0.35) − 1) ≈ 42%.
+
+</details>
+
+<details>
+<summary><b>Out-of-sample R²: what it is and how to report it</b></summary>
+
+$`\displaystyle R^2_{\text{OOS}} = 1 - \frac{\sum_{i \in \text{test}} (y_i - \hat y_i)^2}{\sum_{i \in \text{test}} (y_i - \bar y_{\text{train}})^2}`$
+
+- $`\hat y_i`$ = the model's prediction for a test unit it never saw; $`\bar y_{\text{train}}`$ = the training average, i.e. the naive forecast.
+- Share of the test variation the model explains **better than just predicting the training average**.
+
+| Measure | Out of sample? | Use |
+| --- | --- | --- |
+| Test R² (skeleton output) | yes: held-out 20% | the number to compare models on |
+| OOB % Var explained (`print(rf)`) | yes: rows each tree did not see | free internal check; should be close to the test R² |
+| In-sample R² (predict on train) | **no** | never quote it for a forest: close to 1 by construction |
+
+- **Test and OOB close together** → no overfitting, and the result is not luck of one split.
+- **Can be negative**: the model predicts new data worse than the training average.
+- **Compare models on the same test rows and the same y scale** (log vs log): OLS, lasso, tree, forest. The lasso skeleton's `metrics()` computes the same out-of-sample R².
+
+</details>
+
+<details>
+<summary><b>Worked example: reading a forest on log income (and spotting leakage)</b></summary>
+
+y = log income per taxpayer, regression forest, 500 trees, simulated settlement data.
+
+**Run 1, raw income left in:** % Var explained = 99.2%. Too good to be true: `income_per_taxpayer` was the top variable by far. The forest predicted log income from income. Leakage → raw income added to `drop_cols`.
+
+**Run 2, raw income dropped:**
+- OOB % Var explained = 92.7%, test R² = 0.935: close together, so no overfitting.
+- Test RMSE = 0.069 log points → predictions typically 100 · (exp(0.069) − 1) ≈ **7% off**.
+
+![Random forest importance, run 2](rf_importance_example.png)
+
+- Still leaking: `dwelling_price_m2` (1st) and `cars_per_1000` (3rd) are driven by income, not causes of it. They also belong in `drop_cols`.
+- `dwelling_price_m2` only survived the 20% NA filter because `na.omit(df)` had been run before the script, which removed every settlement without a price (about a third, mostly small villages). Do not pre-filter; let the skeleton drop the column instead of the rows.
+- The real drivers behind them: `share_tertiary`, `dist_budapest_km`, `unemployment_rate`, `county`. `share_primary_only` / `employment_rate` are the mirror images of tertiary / unemployment and share their importance.
+
+**Clean run** (income, dwelling price and cars per 1000 dropped): partial dependence of the top three variables.
+
+![Partial dependence, clean run](rf_partial_dependence_example.png)
+
+- **Distance to Budapest:** predicted log income falls steadily from 8.12 at 0 km to about 8.00 at 340 km → about 100 · (exp(−0.125) − 1) ≈ **−12%** across the country, steepest between 40 and 200 km.
+- **Share of degree holders:** rises from 7.95 to 8.30 → about **+42%**, but flattens above roughly 30%: diminishing returns that a straight OLS line would miss.
+- **Population density:** a jump at low densities, then flat → the effect is concentrated among the sparsest villages; in OLS this calls for log(density).
 
 </details>
 
