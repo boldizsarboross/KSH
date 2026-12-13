@@ -209,29 +209,192 @@ coef(fits[[best]], s = "lambda.1se")
 
 | Use | H0 | Key assumptions | Read it |
 | --- | --- | --- | --- |
-| classification or regression by if/then splits | – | no distributional assumptions; no scaling needed | readable rules; overfits and changes a lot with small data changes |
+| classification or regression by if/then splits | – | no distributional assumptions; no scaling or logging of x needed; log y if it is strongly skewed; drop columns that leak y | readable rules; the pruning plot picks the size; overfits and changes a lot with small data changes |
 
 <details>
 <summary><b>R skeleton</b></summary>
 
 ```r
-library(rpart); library(rpart.plot)
-set.seed(42)
-idx <- sample(nrow(df), floor(0.8 * nrow(df)))             # << train share
-train <- df[idx, ]; test <- df[-idx, ]
+# ==== Decision tree: grow, prune by cross-validation, two clean plots, test-set evaluation ====
+library(rpart); library(ggplot2)
 
-fit <- rpart(y ~ ., data = train,
-             method = "anova",                             # << "class" for a categorical y
-             control = rpart.control(maxdepth = 4,         # << depth
-                                     minbucket = 20,       # << min obs per leaf
-                                     cp = 0.01))
-rpart.plot(fit)
-printcp(fit)                                               # cross-validated error by complexity
-best_cp <- fit$cptable[which.min(fit$cptable[, "xerror"]), "CP"]
-fit_pruned <- prune(fit, cp = best_cp)
+##############################################################################################
+######################           INPUTS: CHANGE ONLY THIS BLOCK           ####################
+##############################################################################################
+target     <- "y"              ###### outcome column; numeric -> regression tree, factor/text/0-1 -> classification tree
+force_type <- NULL             ###### NULL = automatic; "class" or "anova" to override
+drop_cols  <- c("id")         ###### IDs and every column that leaks the answer (e.g. y in other units)
+train_frac <- 0.8              ###### share of rows used to grow the tree
+max_depth  <- 6                ###### deepest tree to try before pruning
+min_leaf   <- 20               ###### minimum observations per leaf
+prune_rule <- "min"            ###### "min" = lowest CV error, "1se" = smallest tree within 1 SE of it
+max_levels <- 30               ###### text/factor columns with more levels than this are dropped (too slow)
+seed       <- 42
+##############################################################################################
+##############################  NOTHING TO CHANGE BELOW THIS LINE  ###########################
+##############################################################################################
 
-pred <- predict(fit_pruned, newdata = test)                # type = "class" for classification
+d <- df[, setdiff(names(df), drop_cols), drop = FALSE]
+d <- d[!is.na(d[[target]]), , drop = FALSE]                    # rows without the outcome are useless
+
+# text -> factor; drop factors with too many levels (IDs, names)
+for (v in names(d)) if (is.character(d[[v]]) || is.logical(d[[v]])) d[[v]] <- factor(d[[v]])
+many <- setdiff(names(d)[vapply(d, function(v) is.factor(v) && nlevels(v) > max_levels, logical(1))], target)
+if (length(many)) message("Dropped, too many categories: ", paste(many, collapse = ", "))
+d <- d[, setdiff(names(d), many), drop = FALSE]
+
+# regression or classification?
+yv <- d[[target]]
+type <- if (!is.null(force_type)) force_type else
+  if (is.factor(yv) || length(unique(yv)) <= 2) "class" else "anova"
+if (type == "class") d[[target]] <- factor(d[[target]])
+message("Tree type: ", type, if (type == "class") " (classification)" else " (regression)")
+
+# split
+set.seed(seed)
+idx   <- sample(nrow(d), floor(train_frac * nrow(d)))
+train <- d[idx, , drop = FALSE]; test <- d[-idx, , drop = FALSE]
+
+# grow a large tree (cp tiny), rpart cross-validates every size internally
+form <- as.formula(paste0("`", target, "` ~ ."))
+set.seed(seed)
+big <- rpart(form, data = train, method = type,
+             control = rpart.control(maxdepth = max_depth, minbucket = min_leaf, cp = 0.0005, xval = 10))
+
+# ---- pruning table ----
+ct <- as.data.frame(big$cptable)
+root_err <- big$frame$dev[1] / big$frame$n[1]                  # class: misclassification rate; anova: MSE
+pt <- data.frame(leaves = ct$nsplit + 1, cp = ct$CP,
+                 train_err = ct$`rel error` * root_err,
+                 cv_err = ct$xerror * root_err, cv_se = ct$xstd * root_err)
+i_min  <- which.min(pt$cv_err)
+i_best <- if (prune_rule == "1se") min(which(pt$cv_err <= pt$cv_err[i_min] + pt$cv_se[i_min])) else i_min
+best   <- pt[i_best, ]
+fit    <- prune(big, cp = best$cp)
+cat("Pruned tree:", best$leaves, "leaves\n")
+
+err_lab <- if (type == "class") "Misclassification error" else "Mean squared error"
+lab_cv <- "Cross-validated error"; lab_tr <- "Training error"
+p1 <- ggplot(pt, aes(leaves)) +
+  geom_ribbon(aes(ymin = cv_err - cv_se, ymax = cv_err + cv_se), fill = "#1C75BC", alpha = 0.15) +
+  geom_line(aes(y = train_err, colour = lab_tr, linetype = lab_tr)) +
+  geom_line(aes(y = cv_err, colour = lab_cv, linetype = lab_cv)) +
+  geom_point(aes(y = cv_err), colour = "#1C75BC", size = 2) +
+  geom_point(data = best, aes(y = cv_err), colour = "#C0392B", size = 4) +
+  annotate("text", x = best$leaves, y = best$cv_err + best$cv_se,
+           label = paste0("pruned tree: ", best$leaves, " leaves"),
+           colour = "#C0392B", vjust = -0.8, size = 3.5) +
+  scale_colour_manual(values = setNames(c("#1C75BC", "grey35"), c(lab_cv, lab_tr)), name = NULL) +
+  scale_linetype_manual(values = setNames(c("solid", "dashed"), c(lab_cv, lab_tr)), name = NULL) +
+  scale_x_continuous(breaks = function(l) unique(pmax(1, round(pretty(l))))) +
+  labs(x = "Tree size (number of leaves)", y = err_lab, title = "Pruning the tree") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = c(0.98, 0.98), legend.justification = c(1, 1),
+        legend.background = element_rect(fill = "white", colour = NA),
+        legend.key.width = unit(1.5, "lines"),
+        plot.title = element_text(face = "bold", colour = "#0B2A4A"))
+print(p1)
+
+# ---- the pruned tree ----
+if (requireNamespace("rpart.plot", quietly = TRUE)) {
+  rpart.plot::rpart.plot(fit, type = 2, extra = if (type == "class") 2 else 101,
+                         under = TRUE, yesno = 2, faclen = 0, varlen = 0, roundint = FALSE,
+                         box.palette = "auto", shadow.col = 0, tweak = 1.1,
+                         main = "The pruned tree")
+} else {
+  plot(fit, uniform = TRUE, margin = 0.1); text(fit, use.n = TRUE, cex = 0.8)   # fallback without rpart.plot
+}
+
+# ---- test-set evaluation ----
+pred <- predict(fit, newdata = test, type = if (type == "class") "class" else "vector")
+if (type == "class") {
+  print(table(Predicted = pred, Actual = test[[target]]))
+  acc  <- mean(pred == test[[target]])
+  base <- max(prop.table(table(test[[target]])))
+  cat("Test accuracy:", round(acc, 3), "| majority-class baseline:", round(base, 3), "\n")
+} else {
+  y_te <- test[[target]]
+  cat("Test RMSE:", round(sqrt(mean((y_te - pred)^2)), 4),
+      "| test R2:", round(1 - sum((y_te - pred)^2) / sum((y_te - mean(train[[target]]))^2), 3), "\n")
+}
+round(fit$variable.importance / sum(fit$variable.importance) * 100, 1)   # importance, % of total
 ```
+
+</details>
+
+<details>
+<summary><b>anova vs class: what the method setting changes</b></summary>
+
+| | `"anova"` (regression tree) | `"class"` (classification tree) |
+| --- | --- | --- |
+| y is | a number (income, children, price) | a category (employed yes/no, region type) |
+| What a leaf predicts | the **average** y in the leaf, e.g. 8.3 | the **most common class**, plus each class's share |
+| How it picks a split | the split that most reduces the **squared error** | the split that makes the groups most **pure in class** (Gini index) |
+| Error used for pruning | mean squared error | misclassification rate |
+| Test-set metric | RMSE, out-of-sample R² | accuracy vs majority-class baseline, confusion matrix |
+
+Without `method`, rpart guesses from the type of y: factor → `"class"`, number → `"anova"`. Trap: a 0/1 outcome stored as a number becomes a regression tree whose leaves predict shares (0.83), not classes. The skeleton turns any y with two values into a factor, so it gets `"class"`.
+
+Why "regression" with no OLS: in machine learning "regression" just means predicting a number. The tree still minimises squared errors like OLS, but fits a step function (one average per box) instead of a straight line.
+
+</details>
+
+<details>
+<summary><b>Good to know: skewed y, skewed x</b></summary>
+
+- **y skewed (income, prices): log it.** Splits minimise squared errors on y, so a few very large values dominate: splits get spent separating the rich outliers, and leaf averages are pulled up. On the log scale errors are relative (%), so a 10% miss counts the same everywhere. Also log y if you compare the tree with a log OLS model: RMSEs are only comparable on the same y scale.
+- **x skewed: does not matter.** A split only asks "above or below a cutoff?", and logging x does not change who is above or below; it only relabels the cutoff. No logs, no standardising, outliers in x are harmless.
+- **Never leave y in disguise among the x's** (raw income when y is log income, cars per 1000 when y is income): the tree will split only on it.
+
+</details>
+
+<details>
+<summary><b>How to read the tree (anova, class, logged y)</b></summary>
+
+**Any tree**
+- Top node (root) = the whole training sample, 100%.
+- Each split is a yes/no question on one variable. **Yes goes left, no goes right.**
+- Every node shows its prediction and how many training units reached it (n and %).
+- Leaves (bottom row) are the predictions: every unit that lands in a leaf gets that leaf's value.
+- Read a path from the root to a leaf as a rule: "if A and B, then …".
+- Splits near the top matter most; `variable.importance` (printed at the end of the skeleton) ranks the variables.
+
+**anova (regression tree)**
+- Node value = the **average y** of the units in the node. Darker colour = higher average.
+- Below it: n and % of the training sample (`extra = 101`).
+- A tree with 4 leaves can only predict 4 different values.
+- Report: test RMSE and out-of-sample R², compared with your OLS model.
+
+**class (classification tree)**
+- Node label = the **predicted class** (the most common class in the node).
+- Below it: **correct / total** (`extra = 2`), e.g. 83 / 127 = 65% of the units in that leaf really are that class. The higher, the purer the leaf.
+- Class probabilities for each unit: `predict(fit, newdata = test, type = "prob")`.
+- Report: test accuracy against the majority-class baseline (accuracy only means something above it), and the confusion matrix.
+
+**y logged**
+- Node values are averages of **log y**.
+- Back to original units: **exp(value)** = the typical (geometric mean) value of the leaf. exp(8.1) ≈ 3,300.
+- Difference between two leaves in %: **100 · (exp(a − b) − 1)**. Leaves 8.8 and 7.8 → 100 · (exp(1) − 1) ≈ 172% higher.
+
+</details>
+
+<details>
+<summary><b>Worked example: reading a regression tree (and spotting leakage)</b></summary>
+
+y = log income per taxpayer (thousand HUF), regression tree (`anova`), 1,658 training settlements.
+
+![Regression tree on log income per taxpayer](regression_tree_example.png)
+
+1. **Root: 8.1, n = 1658, 100%.** The average log income of all training settlements; exp(8.1) ≈ 3,294 thousand HUF.
+2. **First split: income_per_taxpayer < 3587?**
+    - yes (left): 1,193 settlements (72%), average 8.0 → exp ≈ 2,981
+    - no (right): 465 settlements (28%), average 8.4 → exp ≈ 4,447
+3. **Second level, left branch: income < 2798?** → leaf **7.8** (456 settlements, 28%; ≈ 2,441) or leaf **8.1** (737, 44%).
+4. **Second level, right branch: income < 5211?** → leaf **8.3** (379, 23%; ≈ 4,024) or leaf **8.8** (86, 5%; ≈ 6,634).
+5. **The leaves are the only 4 values this tree can predict.** Read a path as a rule: "income ≥ 3,587 and ≥ 5,211 → predicted log income 8.8 (≈ 6,634)".
+6. Gap between the richest and poorest leaf: 100 · (exp(8.8 − 7.8) − 1) ≈ 172%.
+
+**The lesson: this tree is useless.** Every split is on `income_per_taxpayer`, the outcome itself in other units: the target is `ln_income_per_taxpayer` and the raw column was left among the predictors. The tree only learned "high income → high log income". Whenever one variable takes every split and the fit looks too good, look for leakage. Fix: put the raw income (and anything driven by income, such as cars per 1000 or dwelling prices) into `drop_cols` and rerun; the splits then move to the real drivers (education, unemployment, distance to Budapest).
 
 </details>
 
