@@ -323,6 +323,17 @@ round(fit$variable.importance / sum(fit$variable.importance) * 100, 1)   # impor
 </details>
 
 <details>
+<summary><b>What it splits on and what it minimises</b></summary>
+
+- **Split search:** tries every variable and every cutoff, keeps the one that improves the fit most.
+- **anova:** minimises the **sum of squared errors** around the two child averages.
+- **class:** minimises **Gini impurity** (1 − Σ class share²) in the children.
+- **Greedy:** best split now, no look-ahead.
+- **Size:** grown deep, then pruned back by cross-validated error (cost-complexity: error + cp × leaves).
+
+</details>
+
+<details>
 <summary><b>anova vs class: what the method setting changes</b></summary>
 
 | | `"anova"` (regression tree) | `"class"` (classification tree) |
@@ -521,6 +532,17 @@ par(old)
 </details>
 
 <details>
+<summary><b>What it splits on and what it minimises</b></summary>
+
+- **Each tree:** a regression/classification tree, same split rule (squared error / Gini), grown deep, **not pruned**.
+- **Two sources of randomness:** each tree sees a bootstrap sample of rows; each split may only choose among `mtry` random variables.
+- **Why:** makes the trees different, so averaging cancels their individual errors (variance falls).
+- **Forest = average** (regression) or **majority vote** (classification) of all trees.
+- Nothing global is minimised; accuracy comes from averaging many noisy but different trees.
+
+</details>
+
+<details>
 <summary><b>Regression vs classification forest</b></summary>
 
 | | Regression forest | Classification forest |
@@ -656,32 +678,170 @@ y = log income per taxpayer, regression forest, 500 trees, simulated settlement 
 
 | Use | H0 | Key assumptions | Read it |
 | --- | --- | --- | --- |
-| trees added one by one, each fixing the previous errors | – | as trees | usually most accurate on tabular data; overfits without tuning |
+| trees added one by one, each fixing the previous errors | – | no logging or scaling of x; NAs allowed; log y if strongly skewed; 2-class or numeric y; drop columns that leak y | usually the most accurate; read test R² / AUC, Gain chart, partial dependence; no coefficients |
 
 <details>
 <summary><b>R skeleton</b></summary>
 
 ```r
-library(xgboost)
-set.seed(42)
-idx <- sample(nrow(df), floor(0.8 * nrow(df)))             # << train share
-X <- model.matrix(y ~ ., data = df)[, -1]
-dtrain <- xgb.DMatrix(X[idx, ], label = df$y[idx])         # y as 0/1 for classification
+# ==== XGBoost: robust prep, CV for the number of rounds, test-set evaluation, importance + partial dependence ====
+library(xgboost); library(ggplot2)
 
-params <- list(objective = "reg:squarederror",             # << "binary:logistic" for 0/1 y
-               eta = 0.05,                                 # << learning rate
-               max_depth = 4,                              # << tree depth
-               subsample = 0.8, colsample_bytree = 0.8)
+##############################################################################################
+######################           INPUTS: CHANGE ONLY THIS BLOCK           ####################
+##############################################################################################
+target     <- "y"              ###### outcome column; numeric -> regression, 0/1 or 2-level factor -> classification
+force_type <- NULL             ###### NULL = automatic; "regression" or "classification" to override
+drop_cols  <- c("id")          ###### IDs and every column that leaks the answer (e.g. y in other units)
+max_levels <- 30               ###### text/factor columns with more levels than this are dropped
+train_frac <- 0.8              ###### share of rows used for training
+eta        <- 0.05             ###### learning rate: smaller = slower but more careful
+max_depth  <- 4                ###### depth of each tree
+max_rounds <- 2000             ###### upper limit; CV with early stopping picks the actual number
+nfold      <- 5                ###### folds for the CV
+top_n      <- 15               ###### variables shown in the importance plot
+n_pd       <- 3                ###### partial dependence plots for the top numeric variables
+seed       <- 42
+##############################################################################################
+##############################  NOTHING TO CHANGE BELOW THIS LINE  ###########################
+##############################################################################################
 
-cv <- xgb.cv(params = params, data = dtrain, nrounds = 2000, nfold = 5,
+d <- df[, setdiff(names(df), drop_cols), drop = FALSE]
+d <- d[!is.na(d[[target]]), , drop = FALSE]                   # rows without the outcome are useless
+
+# text/logical -> factor; drop factors with too many levels (IDs, names)
+for (v in names(d)) if (is.character(d[[v]]) || is.logical(d[[v]])) d[[v]] <- factor(d[[v]])
+many <- setdiff(names(d)[vapply(d, function(v) is.factor(v) && nlevels(v) > max_levels, logical(1))], target)
+if (length(many)) message("Dropped, too many categories: ", paste(many, collapse = ", "))
+d <- d[, setdiff(names(d), many), drop = FALSE]
+
+# outcome: regression or binary classification (labels must be 0/1)
+yv <- d[[target]]
+type <- if (!is.null(force_type)) force_type else
+  if (is.factor(yv) || length(unique(yv)) <= 2) "classification" else "regression"
+if (type == "classification") {
+  yf <- factor(yv)
+  if (nlevels(yf) != 2) stop("XGBoost skeleton handles 2 classes only; use the random forest for more.")
+  y <- as.numeric(yf) - 1                                      # second level = 1
+  message("Classification: 1 = '", levels(yf)[2], "', 0 = '", levels(yf)[1], "'")
+} else y <- as.numeric(yv)
+message("XGBoost type: ", type)
+
+# predictors -> numeric matrix (factors become dummies); NAs are KEPT, xgboost handles them itself
+x_df <- d[, setdiff(names(d), target), drop = FALSE]
+mf   <- model.frame(~ ., data = x_df, na.action = na.pass)
+X    <- model.matrix(~ ., data = mf)[, -1, drop = FALSE]
+stopifnot(nrow(X) == length(y))                                # rows of X and y always match
+cat("rows:", nrow(X), "| predictor columns:", ncol(X), "\n")
+
+# split
+set.seed(seed)
+idx  <- sample(nrow(X), floor(train_frac * nrow(X)))
+dtr  <- xgb.DMatrix(X[idx, , drop = FALSE], label = y[idx])
+
+params <- list(objective = if (type == "regression") "reg:squarederror" else "binary:logistic",
+               eval_metric = if (type == "regression") "rmse" else "logloss",
+               eta = eta, max_depth = max_depth, subsample = 0.8, colsample_bytree = 0.8)
+
+# number of rounds by k-fold CV with early stopping (training data only)
+set.seed(seed)
+cv <- xgb.cv(params = params, data = dtr, nrounds = max_rounds, nfold = nfold,
              early_stopping_rounds = 50, verbose = 0)
-best_n <- which.min(cv$evaluation_log$test_rmse_mean)      # << test_logloss_mean for classification
-bst <- xgb.train(params = params, data = dtrain, nrounds = best_n)
+log_cv <- as.data.frame(cv$evaluation_log)
+cv_col <- grep("^test_.*_mean$", names(log_cv), value = TRUE)[1]
+best_n <- which.min(log_cv[[cv_col]])
+cat("Rounds chosen by CV:", best_n, "| CV", cv_col, "=", round(log_cv[[cv_col]][best_n], 4), "\n")
 
-pred <- predict(bst, X[-idx, ])
-sqrt(mean((df$y[-idx] - pred)^2))                          # test RMSE
-xgb.importance(model = bst)
+set.seed(seed)
+bst <- xgb.train(params = params, data = dtr, nrounds = best_n, verbose = 0)
+
+# ---- test-set evaluation ----
+pred <- predict(bst, X[-idx, , drop = FALSE])
+y_te <- y[-idx]
+if (type == "regression") {
+  r2 <- 1 - sum((y_te - pred)^2) / sum((y_te - mean(y[idx]))^2)
+  cat("Test RMSE:", round(sqrt(mean((y_te - pred)^2)), 4), "| test R2:", round(r2, 3), "\n")
+  if (r2 > 0.98) message("Warning: test R2 above 0.98, check for leakage.")
+} else {
+  cls <- as.integer(pred > 0.5)
+  print(table(Predicted = cls, Actual = y_te))
+  cat("Test accuracy:", round(mean(cls == y_te), 3),
+      "| majority-class baseline:", round(max(mean(y_te), 1 - mean(y_te)), 3), "\n")
+  if (requireNamespace("pROC", quietly = TRUE))
+    cat("Test AUC:", round(as.numeric(pROC::auc(y_te, pred, quiet = TRUE)), 3), "\n")
+}
+
+# ---- importance plot (Gain: share of the total improvement coming from splits on that variable) ----
+imp <- as.data.frame(xgb.importance(model = bst))
+imp <- imp[order(-imp$Gain), c("Feature", "Gain")][seq_len(min(top_n, nrow(imp))), ]
+imp$Gain <- 100 * imp$Gain
+imp$Feature <- factor(imp$Feature, levels = rev(imp$Feature))
+if (nrow(imp) > 1 && imp$Gain[1] > 2.5 * imp$Gain[2])
+  message("Warning: '", imp$Feature[1], "' dominates the importance. Check it does not leak the outcome.")
+
+p_imp <- ggplot(imp, aes(x = Gain, y = Feature)) +
+  geom_col(fill = "#1C75BC", width = 0.7) +
+  geom_text(aes(label = round(Gain, 1)), hjust = -0.2, size = 3.3, colour = "#1F2933") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(x = "Share of total gain (%)", y = NULL, title = "Which variables drive XGBoost",
+       subtitle = paste0("Top ", nrow(imp), " of ", ncol(X), " columns (factors appear as separate dummies)")) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold", colour = "#0B2A4A"))
+print(p_imp)
+
+# ---- partial dependence for the top numeric variables (set x to a value for everyone, average predictions) ----
+X_tr <- X[idx, , drop = FALSE]
+pd_vars <- head(as.character(rev(levels(imp$Feature)))[
+  vapply(as.character(rev(levels(imp$Feature))), function(v) length(unique(X_tr[, v])) > 2, logical(1))], n_pd)
+if (length(pd_vars)) {
+  old <- par(mfrow = c(1, length(pd_vars)), mar = c(4, 4, 3, 1))
+  for (v in pd_vars) {
+    grid <- unique(quantile(X_tr[, v], probs = seq(0.02, 0.98, length.out = 30), na.rm = TRUE))
+    pdv  <- vapply(grid, function(g) { Xg <- X_tr; Xg[, v] <- g; mean(predict(bst, Xg)) }, numeric(1))
+    plot(grid, pdv, type = "l", lwd = 2, col = "#1C75BC", xlab = v, main = v,
+         ylab = if (type == "regression") paste("predicted", target) else "predicted probability of 1")
+  }
+  par(old)
+}
 ```
+
+</details>
+
+<details>
+<summary><b>Intuition: how it works, what it splits on</b></summary>
+
+- **Sequential:** tree 1 predicts y; tree 2 predicts what tree 1 got **wrong**; tree 3 fixes what is still wrong; …
+- **Each tree is small** (`max_depth` 4) and only counts a little (`eta` 0.05): many small corrections.
+- **Prediction** = starting value + η · (tree 1 + tree 2 + …).
+- **Splits:** like a tree, every variable and cutoff is tried; the split with the largest **gain** (loss reduction) wins.
+- **Minimises:** loss + penalty. Loss = squared error (regression) or log loss (0/1). Penalty on the number of leaves and their size → keeps trees simple.
+- **vs random forest:** forest = many deep independent trees averaged (cuts variance); boosting = many shallow trees in sequence (cuts bias). Boosting usually wins on accuracy, but overfits if it runs too long.
+- **NAs:** each split learns which side missing values go to.
+
+</details>
+
+<details>
+<summary><b>CV and early stopping</b></summary>
+
+- **Why:** too few rounds = underfit, too many = memorises noise. The number of rounds is the key setting.
+- **How:** the training data is split into 5 folds; for each round count, the model trains on 4 folds and is scored on the 5th, rotating.
+- **Early stopping:** if the CV error has not improved for 50 rounds, stop; the best round count is kept (`Rounds chosen by CV`).
+- **Only training data** is used; the test set stays untouched for the final score.
+- **CV error vs test error:** should be similar. Test much worse → overfitting or an unlucky split.
+
+</details>
+
+<details>
+<summary><b>How to read the output</b></summary>
+
+- **`Rounds chosen by CV` / CV error:** model size, and its expected error on new data.
+- **Regression:** test RMSE (units of y) and test R² (out-of-sample, vs the training mean). Log y: 100 · (exp(RMSE) − 1) = typical % error.
+- **Classification:** confusion matrix at threshold 0.5, accuracy vs majority-class baseline, AUC (0.5 random, 1 perfect). Predictions are **probabilities of class 1**; the script prints which class is 1.
+- **Gain chart:** share of the total loss reduction from splits on that column. Ranks reliance, no direction. Factors appear as separate dummies (`countyBudapest`).
+- **Partial dependence:** average prediction as one variable changes; up = positive effect, flat = none, bend = threshold. Log y: 100 · (exp(Δ) − 1) %.
+- **Warnings:** test R² > 0.98 or one variable 2.5× above the rest → check for leakage.
+- **Compare** with OLS, lasso, tree and forest on the same test rows and the same y scale.
 
 </details>
 
