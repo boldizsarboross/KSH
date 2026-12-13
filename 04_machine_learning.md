@@ -119,7 +119,12 @@ matplot(log(fit$lambda), t(B), type = "l", lty = 1, lwd = 2, col = cols,
         main = "LASSO regularization path")
 abline(h = 0, col = "grey")
 abline(v = log(c(cv$lambda.min, cv$lambda.1se)), lty = 2)
-if (nrow(B) <= 25) legend("bottomright", legend = rownames(B), col = cols, lty = 1, lwd = 2, cex = 0.6)
+
+# last variables to survive = the ones that enter first (nonzero at the largest lambda)
+n_top <- 3                                                   # << how many to show in the legend
+entry <- apply(B != 0, 1, function(z) if (any(z)) max(fit$lambda[z]) else 0)
+top   <- order(entry, decreasing = TRUE)[seq_len(min(n_top, sum(entry > 0)))]
+legend("topright", legend = rownames(B)[top], col = cols[top], lty = 1, lwd = 2, cex = 0.7, bty = "n")
 
 # coefficients at a chosen lambda
 coef_tab <- function(s) {
