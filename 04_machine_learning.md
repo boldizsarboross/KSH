@@ -490,7 +490,7 @@ if (nrow(imp) > 1 && imp$value[1] > 2.5 * max(imp$value[2], 1e-9))
   message("Warning: '", imp$variable[1], "' dominates the importance. Check it does not leak the outcome.")
 if (type == "regression" && r2 > 0.98) message("Warning: test R2 above 0.98, check for leakage.")
 
-imp_lab <- if (type == "regression") "Increase in MSE when shuffled (%)" else "Decrease in accuracy when shuffled"
+imp_lab <- if (type == "regression") "Importance (increase in MSE when shuffled, scaled)" else "Importance (decrease in accuracy when shuffled, scaled)"
 p_imp <- ggplot(imp, aes(x = value, y = variable)) +
   geom_col(fill = "#1C75BC", width = 0.7) +
   geom_text(aes(label = round(value, 1)), hjust = -0.2, size = 3.3, colour = "#1F2933") +
@@ -572,6 +572,34 @@ par(old)
 **y logged**
 - RMSE is in log points: **100 · (exp(RMSE) − 1)** = typical % error. RMSE 0.069 → predictions typically about 7% off.
 - Partial dependence differences: **100 · (exp(Δ) − 1)** %. A rise from 7.95 to 8.30 → 100 · (exp(0.35) − 1) ≈ 42%.
+
+</details>
+
+<details>
+<summary><b>How permutation importance and partial dependence are calculated</b></summary>
+
+**Permutation importance in a few words:** break one variable's link to y by shuffling it, and see how much worse the model gets. Barely worse → the model did not need it; much worse → the model relied on it.
+
+How `randomForest` does it:
+1. For each tree, take the rows it did not train on (out-of-bag) and record its prediction error.
+2. Shuffle one variable's values across those rows. The values stay realistic but no longer match their own rows, so any link to y is gone.
+3. Predict again and record the new error.
+4. Error after shuffling − error before = that tree's importance for the variable.
+5. Average over all trees; repeat for every variable.
+
+The number in the chart is that average increase **divided by its standard error**. Despite the name `%IncMSE` it is not literally a percent: compare variables by rank and relative size ("twice as important as"), not as "% worse".
+
+**Partial dependence plots, how they are calculated** (for one variable, e.g. `share_tertiary`):
+1. Pick a grid of values: 2%, 3%, … 43%.
+2. Set `share_tertiary` = 2% for **every** row of the training data, all other columns unchanged.
+3. Predict every row with the forest and average the predictions: one point of the curve.
+4. Repeat for 3%, 4%, … and connect the points.
+
+**Intuition:** each point answers "what would the model predict on average if every unit had this value of x, everything else as in the real data?". The shape of the curve is the forest's version of a coefficient: rising = positive effect, flat = none, a bend = diminishing returns or a threshold.
+
+**Two caveats the jury may raise:**
+- **Unrealistic combinations with correlated variables:** setting a remote village to 40% degree holders while keeping its high unemployment creates data points that do not exist, so the curve can be off at the extremes.
+- **The average can hide differences:** if education matters a lot in the agglomeration but little elsewhere, the curve shows the average of the two. Individual curves per unit (ICE plots) show that spread.
 
 </details>
 
