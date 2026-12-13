@@ -520,6 +520,36 @@ lmtest::bptest(fit)                                        # H0: homoskedastic
 # If Heteroskedastic: Use Robust SE. HC3 scales up the SE-s of those that are the most missleading
 lmtest::coeftest(fit, vcov = sandwich::vcovHC(fit, type = "HC3"))  # if rejected
 
+# ---- If HC3 (or HC2) robust SEs give NaN ----
+# Likely problem:
+#   One observation has leverage (hat value) = 1: the model fits it perfectly.
+#   Classic cause: a factor level with only ONE row (e.g. settlement_type = "capital" = Budapest only).
+#   That level gets its own dummy, which fits that single row exactly.
+#   HC2 / HC3 divide by (1 - hat value) = 0  ->  NaN.
+#   The warning names the row: "hat values close to 1 ... as for observation(s) 1".
+#   HC1 still runs, but its SEs for the one-row category are not trustworthy.
+#   It also makes every other level of that factor be compared against a single row
+#   (if that row is the reference level).
+
+# Test it:
+h <- hatvalues(model_2)                                   # << your model
+which(h > 0.99)                                           # rows with leverage ~ 1
+df[which(h > 0.99), ]                                     # who are they?
+mf <- model.frame(model_2)
+lapply(mf[sapply(mf, function(v) is.factor(v) || is.character(v))], table)   # look for levels with 1 row
+
+# Solution (pick one, say which in the write-up):
+# 1. Merge the one-row level into a similar level (e.g. capital -> county seat), and set a
+#    large level as the reference:
+#      df$settlement_type[df$settlement_type == "capital"] <- "county seat"
+#      df$settlement_type <- relevel(factor(df$settlement_type), ref = "village")
+# 2. Drop that row and report it separately (e.g. "Budapest excluded, analysed on its own"):
+#      df_nobp <- df[df$settlement_type != "capital", ]
+# Then refit the model and rerun:
+#      lmtest::coeftest(model_2, vcov = sandwich::vcovHC(model_2, type = "HC3"))
+# Bonus: leverage = 1 also means that row alone drives its coefficient. Mention it as an
+# influential observation (Cook's distance) when you discuss outliers.
+
 
 ```
 
