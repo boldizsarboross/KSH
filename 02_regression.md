@@ -183,26 +183,182 @@ b["x1"] + b["x1:x2"] * c(10, 20, 30)                       # << effect of x1 at 
 <summary><b>R skeleton</b></summary>
 
 ```r
-df$y <- as.integer(df$y == "yes")                          # << y as 0/1
-fit <- glm(y ~ x1 + x2 + x3, data = df, family = binomial)
-summary(fit)
+############################## INPUTS ##############################
+# expects the data already loaded as `df`
+y_col       <- "pop_chg_10"                # outcome column; should be a 2-level factor (converted with a warning if not)
+positive    <- NULL               # level meaning y = 1, e.g. "yes", "igen", "2"; NULL = auto (prints its choice)
+x_cols      <- c("dist_budapest_km", "dist_county_seat_km",
+                 "pop_2011", "pop_2022", "deaths", "in_migrants", "out_migrants",            
+                 "jobseekers", "taxpayers", "taxable_income_mhuf",
+                 "enterprises" ,"dwellings", "dwellings_built_2001_2011",
+                 "accommodation_places", "guest_nights", "gp_practices",             
+                 "pharmacies", "kindergarten_places")  # predictors; character() = all other columns
+factor_cols <- character()        # numeric-coded categoricals (region, sex, educ level as categories)
+ref_levels  <- list()             # reference levels, e.g. list(region = "Budapest", sex = "1")
+use_pkgs    <- TRUE               # FALSE = base R only (no pROC / marginaleffects needed)
+####################################################################
 
-exp(cbind(OR = coef(fit), confint.default(fit)))           # odds ratios with CI
+stopifnot(is.data.frame(df))
+if (!y_col %in% names(df)) stop("y_col '", y_col, "' not in data")
+if (length(x_cols) == 0) x_cols <- setdiff(names(df), y_col)
+miss <- setdiff(x_cols, names(df)); if (length(miss)) stop("not in data: ", paste(miss, collapse = ", "))
+has_pkg <- function(p) use_pkgs && requireNamespace(p, quietly = TRUE)
 
-fit0 <- glm(y ~ 1, data = df, family = binomial)
-anova(fit0, fit, test = "Chisq")                           # likelihood-ratio test
+# ---- y: check it is a 2-level factor, convert if not, then 0/1 ----
+to01 <- function(v, positive = NULL) {
+  if (is.character(v)) { v <- trimws(v); v[v == ""] <- NA }
+  if (!is.factor(v)) {
+    warning("y_col is ", class(v)[1], ", not a factor -> converted with factor()", call. = FALSE, immediate. = TRUE)
+    v <- factor(v)
+  } else {
+    lv0 <- levels(v)
+    s <- trimws(as.character(v)); s[s == ""] <- NA
+    v <- factor(s, levels = setdiff(unique(trimws(lv0)), ""))
+    v <- droplevels(v)
+    if (nlevels(v) != length(lv0))
+      warning("y_col factor had ", length(lv0), " levels, ", nlevels(v),
+              " used/distinct after trimming -> empty levels dropped", call. = FALSE, immediate. = TRUE)
+  }
+  lv <- levels(v)
+  if (length(lv) != 2) stop("y needs exactly 2 distinct values, found ", length(lv), ": ",
+                            paste(head(lv, 10), collapse = ", "))
+  if (is.null(positive)) {
+    hit <- lv[tolower(lv) %in% c("yes", "igen", "true", "1", "y", "i")]
+    positive <- if (length(hit) == 1) hit else lv[2]     # default: 2nd level = 1, as glm does
+    message("y = 1 means '", positive, "' (auto). Set `positive` if wrong.")
+  }
+  if (!as.character(positive) %in% lv) stop("positive '", positive, "' not among: ", paste(lv, collapse = ", "))
+  as.integer(v == as.character(positive))
+}
 
-1 - fit$deviance / fit$null.deviance                       # McFadden pseudo R2
-marginaleffects::avg_slopes(fit)                           # average marginal effects (probability points)
+# ---- predictors: text numbers -> numeric, text -> factor ----
+clean_x <- function(v, as_fac) {
+  if (as_fac) return(factor(v))
+  if (is.logical(v)) return(as.integer(v))
+  if (is.character(v) || is.factor(v)) {
+    s <- trimws(as.character(v)); s[s == ""] <- NA
+    s2 <- tryCatch(gsub("[[:space:]\u00a0]", "", s), error = function(e) gsub("[[:space:]]", "", s, useBytes = TRUE))
+    num <- suppressWarnings(as.numeric(gsub(",", ".", s2)))
+    if (sum(!is.na(s)) > 0 && mean(is.na(num[!is.na(s)])) < 0.05) return(num)
+    return(factor(s))
+  }
+  v
+}
 
-# ---- ROC curve ----
-roc_obj <- pROC::roc(df$y, fitted(fit))
-pROC::auc(roc_obj)                                         # AUC
-pROC::ci.auc(roc_obj)                                      # 95% CI for AUC (DeLong)
-plot(roc_obj, legacy.axes = TRUE, print.auc = TRUE,
-     main = "ROC curve")                                   # x = 1 - specificity, y = sensitivity
-pROC::coords(roc_obj, "best", best.method = "youden",
-             ret = c("threshold", "sensitivity", "specificity"))  # best cutoff
+d <- data.frame(y = to01(df[[y_col]], positive))
+for (v in x_cols) d[[v]] <- clean_x(df[[v]], v %in% factor_cols)
+names(d) <- make.names(names(d), unique = TRUE)        # spaces / accents in names can't break the formula
+xs <- names(d)[-1]
+
+n0 <- nrow(d); d <- d[complete.cases(d), , drop = FALSE]
+if (nrow(d) < n0) message(n0 - nrow(d), " rows dropped for NA (", round(100 * (n0 - nrow(d)) / n0, 1),
+                          "%). Check: colSums(is.na(df[, x_cols]))")
+for (v in xs) if (is.factor(d[[v]])) {
+  d[[v]] <- droplevels(d[[v]])
+  r <- ref_levels[[v]]; if (is.null(r)) r <- ref_levels[[x_cols[match(v, xs)]]]
+  if (!is.null(r)) {
+    if (r %in% levels(d[[v]])) d[[v]] <- relevel(d[[v]], ref = as.character(r))
+    else warning("ref level '", r, "' not in ", v)
+  }
+  if (nlevels(d[[v]]) > 30) warning(v, " has ", nlevels(d[[v]]), " levels - meant to be numeric?")
+  if (any(table(d[[v]], d$y) == 0)) warning(v, ": some level has only y = 0 or only y = 1 -> separation; merge levels")
+}
+const <- xs[sapply(xs, function(v) length(unique(d[[v]])) < 2)]
+if (length(const)) { message("dropped (constant after NA removal): ", paste(const, collapse = ", ")); xs <- setdiff(xs, const) }
+if (!length(xs)) stop("no usable predictors")
+
+n1 <- sum(d$y == 1); nn0 <- sum(d$y == 0)
+cat(sprintf("N = %d | y=1: %d (%.1f%%) | y=0: %d\n", nrow(d), n1, 100 * mean(d$y), nn0))
+
+# ---- fit ----
+f <- reformulate(xs, response = "y")
+warns <- character()
+fit <- withCallingHandlers(glm(f, data = d, family = binomial),
+                           warning = function(w) { warns <<- c(warns, conditionMessage(w)); invokeRestart("muffleWarning") })
+if (length(warns)) message("glm warnings: ", paste(unique(warns), collapse = " | "),
+                           "\n -> 'fitted probabilities 0 or 1' = (quasi-)separation; 'did not converge' = same or bad scaling")
+print(summary(fit))
+
+aliased <- names(coef(fit))[is.na(coef(fit))]
+if (length(aliased)) message("dropped by glm (perfect collinearity): ", paste(aliased, collapse = ", "))
+k <- length(coef(fit)) - 1 - length(aliased)
+if (min(n1, nn0) / k < 10) message(sprintf("events per parameter = %.1f (< 10): too many x for the data", min(n1, nn0) / k))
+
+# ---- odds ratios (Wald CI; built from summary so aliased coefs can't misalign rows) ----
+cf <- coef(summary(fit))
+or_tab <- data.frame(OR = exp(cf[, 1]), lo95 = exp(cf[, 1] - 1.96 * cf[, 2]),
+                     hi95 = exp(cf[, 1] + 1.96 * cf[, 2]), p = cf[, 4])
+big <- rownames(cf)[abs(cf[, 1]) > 10 | cf[, 2] > 10]
+if (length(big)) message("huge coef/SE (separation?): ", paste(big, collapse = ", "))
+cat("\nOdds ratios:\n"); print(round(or_tab, 4))
+
+# ---- whole model ----
+LR <- fit$null.deviance - fit$deviance; LRdf <- fit$df.null - fit$df.residual
+cat(sprintf("\nLR test vs null: chi2 = %.2f, df = %d, p = %.3g\n", LR, LRdf, pchisq(LR, LRdf, lower.tail = FALSE)))
+cat(sprintf("McFadden pseudo R2 = %.3f | AIC = %.1f\n", 1 - fit$deviance / fit$null.deviance, AIC(fit)))
+
+# ---- average marginal effects (probability points) ----
+ame_base <- function(fit, d, xs) {
+  p0 <- predict(fit, d, type = "response"); out <- list()
+  for (v in xs) {
+    if (is.factor(d[[v]])) {
+      lv <- levels(d[[v]]); dr <- d; dr[[v]] <- factor(lv[1], levels = lv)
+      pr <- predict(fit, dr, type = "response")
+      for (l in lv[-1]) { dl <- d; dl[[v]] <- factor(l, levels = lv)
+      out[[length(out) + 1]] <- data.frame(term = v, contrast = paste(l, "-", lv[1]),
+                                           AME = mean(predict(fit, dl, type = "response") - pr)) }
+    } else {
+      h <- 1e-4 * max(sd(d[[v]]), 1e-8); dh <- d; dh[[v]] <- d[[v]] + h
+      out[[length(out) + 1]] <- data.frame(term = v, contrast = "dY/dX",
+                                           AME = mean((predict(fit, dh, type = "response") - p0) / h))
+    }
+  }
+  do.call(rbind, out)
+}
+cat("\nAverage marginal effects (0.05 = +5 percentage points):\n")
+ame <- if (has_pkg("marginaleffects")) tryCatch(as.data.frame(marginaleffects::avg_slopes(fit))[,
+                                                                                                c("term", "contrast", "estimate", "std.error", "p.value")], error = function(e) NULL) else NULL
+if (is.null(ame)) ame <- ame_base(fit, d, xs)
+print(ame, digits = 3, row.names = FALSE)
+
+# ---- ROC / AUC (base R; fit$y and fitted() are always aligned, NAs already gone) ----
+yy <- fit$y; pp <- fitted(fit)
+o <- order(pp, decreasing = TRUE); ps <- pp[o]; ys <- yy[o]
+last <- c(diff(ps) != 0, TRUE)                          # end of each tie group
+sens <- c(0, cumsum(ys)[last] / n1); fpr <- c(0, cumsum(1 - ys)[last] / nn0); th <- c(Inf, ps[last])
+auc <- sum(diff(fpr) * (head(sens, -1) + tail(sens, -1)) / 2)
+q1 <- auc / (2 - auc); q2 <- 2 * auc^2 / (1 + auc)
+se_auc <- sqrt((auc * (1 - auc) + (n1 - 1) * (q1 - auc^2) + (nn0 - 1) * (q2 - auc^2)) / (n1 * nn0))
+ci <- c(auc - 1.96 * se_auc, auc + 1.96 * se_auc); ci_lab <- "Hanley-McNeil"
+if (has_pkg("pROC")) {
+  r <- tryCatch(pROC::ci.auc(pROC::roc(yy, pp, levels = c(0, 1), direction = "<", quiet = TRUE)),
+                error = function(e) NULL)
+  if (!is.null(r)) { ci <- as.numeric(r)[c(1, 3)]; ci_lab <- "DeLong" }
+}
+cat(sprintf("\nAUC = %.3f, 95%% CI [%.3f; %.3f] (%s)%s\n", auc, ci[1], ci[2], ci_lab,
+            if (ci[1] <= 0.5) "  <- CI includes 0.5: no better than chance" else ""))
+
+j <- sens - fpr; b <- which.max(j)
+cat(sprintf("Youden cutoff: predict 1 if p >= %.3f | sensitivity %.3f | specificity %.3f\n",
+            th[b], sens[b], 1 - fpr[b]))
+
+cm <- function(cut) { pred <- as.integer(pp >= cut)
+tab <- table(pred = factor(pred, 0:1), actual = factor(yy, 0:1))
+cat(sprintf("\nCutoff %.3f: accuracy %.3f (majority-class share %.3f)\n", cut, mean(pred == yy), max(mean(yy), 1 - mean(yy))))
+print(tab) }
+cm(0.5); cm(th[b])
+
+plot(fpr, sens, type = "l", lwd = 2, col = "#1C75BC", xlim = c(0, 1), ylim = c(0, 1), las = 1,
+     xlab = "1 - specificity (share of 0s flagged)", ylab = "Sensitivity (share of 1s caught)",
+     main = sprintf("ROC curve, AUC = %.3f", auc))
+abline(0, 1, lty = 2, col = "grey60")
+points(fpr[b], sens[b], pch = 19, col = "#C0392B")
+text(fpr[b], sens[b], sprintf("  Youden cutoff %.2f", th[b]), pos = 4, cex = 0.8, col = "#C0392B")
+
+# ---- raw shares by categorical x (ORs are conditional; show the jury the raw rates too) ----
+for (v in xs) if (is.factor(d[[v]])) {
+  cat("\nRaw share y = 1 by", v, ":\n"); print(round(tapply(d$y, d[[v]], mean), 3))
+}
 
 # How to read it:
 # - Each point on the curve is one classification cutoff p*: predict "yes" if fitted prob > p*.
