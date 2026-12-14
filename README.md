@@ -98,6 +98,10 @@ df_bp <- na.omit(df_bp)
 
 plot(model_2$residuals, col = df$settlement_type)
 legend("topright", legend = levels(df$settlement_type), col = seq_along(levels(df$settlement_type)), pch = 16)
+
+
+# if too many correlations of 1
+# Take the ratios to population, large values distort the population (instead of dwellings, take % of dwellings)
 ```
 
 </details>
