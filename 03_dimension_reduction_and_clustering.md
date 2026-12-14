@@ -265,25 +265,39 @@ cb$bootmean                                                # one value per clust
 <summary><b>R skeleton</b></summary>
 
 ```r
-# ==== How many clusters? Bootstrap stability (Jaccard) plot ====
+# ==== How many clusters? Bootstrap stability (Jaccard) plot + dendrogram + profile table ====
 library(fpc); library(cluster); library(ggplot2)
 
 ##############################################################################################
 ######################           INPUTS: CHANGE ONLY THIS BLOCK           ####################
 ##############################################################################################
-vars      <- c("x1", "x2", "x3")   ###### clustering variables (columns of df)
-ks        <- 2:6                   ###### candidate numbers of clusters
-method    <- "ward_km"             ###### "ward_km" (Ward, then k-means from the Ward centres), "kmeans" or "ward"
-B         <- 200                   ###### bootstrap redraws per k (100 quick, 200 for the final plot)
-threshold <- 0.75                  ###### Jaccard line: above = stable cluster
-unit_name <- "regions"             ###### what one row is (for the subtitle / legend)
-chosen_k  <- NULL                  ###### NULL = automatic (all clusters >= threshold), or force e.g. 4
-out_png   <- "cluster_stability.png"   ###### NULL = don't save
+vars          <- c("x1", "x2", "x3")   ###### clustering variables (columns of df)
+ks            <- 2:6                   ###### candidate numbers of clusters
+method        <- "ward_km"             ###### "ward_km" (Ward, then k-means from the Ward centres), "kmeans" or "ward"
+B             <- 200                   ###### bootstrap redraws per k (100 quick, 200 for the final plot)
+threshold     <- 0.75                  ###### Jaccard line: above = stable cluster
+unit_name     <- "regions"             ###### what one row is (for the subtitle / legend)
+chosen_k      <- NULL                  ###### NULL = automatic (all clusters >= threshold), or force e.g. 4
+out_png       <- "cluster_stability.png"   ###### NULL = don't save
+# -- dendrogram --
+dend_labels   <- NULL                  ###### column of df for leaf labels, e.g. "county"; NULL = row numbers
+max_labels    <- 80                    ###### above this many units the leaf labels are hidden (unreadable anyway)
+out_dend      <- "dendrogram.png"      ###### NULL = don't save
+# -- profile table --
+prof_vars     <- vars                  ###### columns of the profile table (defaults to the clustering variables)
+var_labels    <- NULL                  ###### display names, e.g. c(x1 = "Income\n(th HUF)"); NULL = column names
+cluster_names <- NULL                  ###### names in cluster order, e.g. c("Suburbs", "Resorts", ...); NULL = C1, C2, ...
+cell_stat     <- "median"              ###### "median" (robust, recommended for skewed data) or "mean"
+digits        <- 1                     ###### decimals in the cells
+prof_title    <- "What sets each type apart"
+out_profile   <- "cluster_profile_table.png"   ###### NULL = don't save
 ##############################################################################################
 ##############################  NOTHING TO CHANGE BELOW THIS LINE  ###########################
 ##############################################################################################
 
-X <- scale(df[complete.cases(df[, vars]), vars])          # standardised, complete rows only
+keep <- complete.cases(df[, vars])
+X    <- scale(df[keep, vars])                                  # standardised, complete rows only
+if (sum(!keep)) message(sum(!keep), " rows dropped for missing values in vars: check that is intended.")
 
 # Ward, then k-means started from the Ward cluster centres (k-means only polishes the Ward solution)
 ward_km <- function(data, k) {
@@ -345,16 +359,78 @@ if (!is.null(out_png)) ggsave(out_png, p, width = 7, height = 4.5, dpi = 300, bg
 
 # ---- final clusters at the chosen k ----
 k_final <- if (is.na(chosen_k)) 3 else chosen_k            # set by hand if no k was stable
-ward    <- cutree(hclust(dist(X), method = "ward.D2"), k = k_final)
+hc      <- hclust(dist(X), method = "ward.D2")
+ward    <- cutree(hc, k = k_final)
 final   <- ward_km(X, k_final)
 table(Ward = ward, Final = final)                          # off-diagonal = units k-means moved
 sum(ward != final)                                         # number of units moved (labels match: k-means starts from Ward)
 mean(silhouette(ward, dist(X))[, 3]); mean(silhouette(final, dist(X))[, 3])   # k-means step should not lower it
 
-df_cl <- df[complete.cases(df[, vars]), ]
+# ---- dendrogram of the Ward tree, cut at k_final ----
+leaf  <- if (is.null(dend_labels)) as.character(which(keep)) else as.character(df[keep, dend_labels])
+show  <- nrow(X) <= max_labels
+cut_h <- mean(rev(hc$height)[c(k_final - 1, k_final)])     # height between the k_final and k_final+1 solutions
+draw_dend <- function() {
+  par(mar = c(if (show) 7 else 2, 4, 4, 1))
+  plot(hc, labels = if (show) leaf else FALSE, hang = -1, cex = 0.6,
+       main = paste0("Ward dendrogram: ", nrow(X), " ", unit_name, ", cut at k = ", k_final),
+       sub = "", xlab = "", ylab = "Merge height (Ward distance)")
+  rect.hclust(hc, k = k_final, border = hcl.colors(k_final, "Dark 3"))
+  abline(h = cut_h, lty = 2, col = "#C0392B")
+  jumps <- rev(diff(sort(hc$height)))[1:min(6, length(hc$height) - 1)]   # big gap = a natural place to cut
+  mtext(paste0("Height gap when splitting ", paste0(seq_along(jumps), "\u2192", seq_along(jumps) + 1, ": ",
+               round(jumps, 1), collapse = ",  ")), side = 3, line = 0.3, cex = 0.75)
+}
+draw_dend()
+if (!is.null(out_dend)) { png(out_dend, width = 2400, height = 1400, res = 200); draw_dend(); dev.off() }
+
+df_cl <- df[keep, ]
 df_cl$cluster <- final
 aggregate(df_cl[, vars], by = list(cluster = df_cl$cluster), FUN = mean)   # cluster profiles, original units
 table(df_cl$cluster)
+
+# ---- profile table: real numbers in the cells, colour = compared with the average ----
+f   <- if (cell_stat == "median") median else mean
+cl  <- df_cl$cluster
+ids <- sort(unique(cl))
+lab_cl <- if (is.null(cluster_names)) paste0("C", ids) else cluster_names
+lab_cl <- paste0(lab_cl, "\n(n = ", as.numeric(table(cl)[as.character(ids)]), ")")
+lab_v  <- setNames(prof_vars, prof_vars); if (!is.null(var_labels)) lab_v[names(var_labels)] <- var_labels
+
+signed <- prof_vars[sapply(prof_vars, function(v)                # ratio makes no sense: negative values or an average of 0
+  min(df_cl[[v]], na.rm = TRUE) < 0 || f(df_cl[[v]], na.rm = TRUE) <= 0)]
+cells <- do.call(rbind, lapply(prof_vars, function(v) {
+  x <- df_cl[[v]]; avg <- f(x, na.rm = TRUE); s <- sd(x, na.rm = TRUE)
+  do.call(rbind, lapply(seq_along(ids), function(i) {
+    val <- f(x[cl == ids[i]], na.rm = TRUE)
+    col <- if (v %in% signed) (val - avg) / s / 1.5 else log2(val / avg)   # 1.5 SD is drawn like "double"
+    data.frame(cluster = lab_cl[i], variable = lab_v[[v]], value = val, colour = col)
+  }))
+}))
+cells$cluster  <- factor(cells$cluster, levels = rev(lab_cl))
+cells$variable <- factor(cells$variable, levels = unname(lab_v))
+cells$txt <- formatC(cells$value, format = "f", digits = digits, big.mark = " ")
+
+cap <- paste0("Cell: ", cell_stat, " in the type. Colour: compared with the ", cell_stat,
+              " of all units (log scale: half and double are equally far from white).",
+              if (length(signed)) paste0("\nColoured by standard deviations instead (\u00b11.5 SD = full colour), as a ratio is meaningless for: ",
+                                         paste(gsub("\n", " ", lab_v[signed]), collapse = ", "), ".") else "")
+pt <- ggplot(cells, aes(variable, cluster, fill = colour)) +
+  geom_tile(colour = "white", linewidth = 1.2) +
+  geom_text(aes(label = txt), size = 3.6) +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0, limits = c(-1, 1),
+                       oob = scales::squish, breaks = c(-1, 0, 1), labels = c("half", "average", "double"),
+                       name = "Compared\nwith average") +
+  scale_x_discrete(position = "top") +
+  labs(x = NULL, y = NULL, title = prof_title, caption = cap) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid = element_blank(), axis.text.x.top = element_text(lineheight = 0.9),
+        axis.text.y = element_text(hjust = 1, lineheight = 0.9),
+        plot.title = element_text(face = "bold", colour = "#1F3A5F", size = 16),
+        plot.caption = element_text(hjust = 0.5, colour = "grey40"), plot.title.position = "plot")
+print(pt)
+if (!is.null(out_profile)) ggsave(out_profile, pt, width = max(7, 1.15 * length(prof_vars) + 3),
+                                  height = 0.7 * length(ids) + 2.4, dpi = 300, bg = "white")
 ```
 
 </details>
