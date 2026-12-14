@@ -181,7 +181,7 @@ v <- sort(df$y)                                            # non-negative variab
 L <- c(0, cumsum(v) / sum(v))
 P <- seq(0, 1, length.out = length(L))
 plot(P, L, type = "l", lwd = 2,
-     xlab = "cumulative share of units", ylab = "cumulative share of y")
+     xlab = "egysegek kumulalt aranya", ylab = "y kumulalt aranya")
 abline(0, 1, lty = 2)                                      # perfect equality
 
 # weighted (e.g. counties weighted by population w)

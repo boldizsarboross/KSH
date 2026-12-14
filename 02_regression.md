@@ -349,11 +349,11 @@ print(tab) }
 cm(0.5); cm(th[b])
 
 plot(fpr, sens, type = "l", lwd = 2, col = "#1C75BC", xlim = c(0, 1), ylim = c(0, 1), las = 1,
-     xlab = "1 - specificity (share of 0s flagged)", ylab = "Sensitivity (share of 1s caught)",
-     main = sprintf("ROC curve, AUC = %.3f", auc))
+     xlab = "1 - specificitas (tevesen jelzett 0-k aranya)", ylab = "Szenzitivitas (eltalalt 1-esek aranya)",
+     main = sprintf("ROC-gorbe, AUC = %.3f", auc))
 abline(0, 1, lty = 2, col = "grey60")
 points(fpr[b], sens[b], pch = 19, col = "#C0392B")
-text(fpr[b], sens[b], sprintf("  Youden cutoff %.2f", th[b]), pos = 4, cex = 0.8, col = "#C0392B")
+text(fpr[b], sens[b], sprintf("  Youden-kuszob %.2f", th[b]), pos = 4, cex = 0.8, col = "#C0392B")
 
 # ---- raw shares by categorical x (ORs are conditional; show the jury the raw rates too) ----
 for (v in xs) if (is.factor(d[[v]])) {

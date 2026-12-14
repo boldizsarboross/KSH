@@ -58,7 +58,7 @@ ve   <- 100 * pca$sdev^2 / sum(pca$sdev^2)              # % of total variance pe
 
 barplot(ve[1:n_pc], names.arg = paste0("PC", 1:n_pc), col = "#1C75BC", border = NA,
         ylim = c(0, max(ve) * 1.1), las = 2,
-        xlab = "", ylab = "Variance explained (%)")
+        xlab = "", ylab = "Magyarazott variancia (%)")
 
 round(data.frame(variance_pct = ve, cumulative_pct = cumsum(ve), eigenvalue = pca$sdev^2)[1:n_pc, ], 2)
 
@@ -84,8 +84,8 @@ for (j in plot_pcs[plot_pcs <= n_pc]) {
   old <- par(mar = c(4, max(4, 0.5 * max(nchar(rownames(L)[o]))), 3, 1))
   barplot(L[o, j], horiz = TRUE, las = 1, border = NA,
           col = ifelse(L[o, j] > 0, "#1C75BC", "#C0392B"),
-          main = paste0("PC", j, " (", round(ve[j], 1), "% of variance)"),
-          xlab = "Loading", xlim = c(-1, 1) * max(abs(L[o, j])) * 1.05)
+          main = paste0("PC", j, " (", round(ve[j], 1), "% variancia)"),
+          xlab = "Toltes", xlim = c(-1, 1) * max(abs(L[o, j])) * 1.05)
   abline(v = 0, col = "grey40")
   par(old)
 }
@@ -276,7 +276,7 @@ ks            <- 2:6                   ###### candidate numbers of clusters
 method        <- "ward_km"             ###### "ward_km" (Ward, then k-means from the Ward centres), "kmeans" or "ward"
 B             <- 200                   ###### bootstrap redraws per k (100 quick, 200 for the final plot)
 threshold     <- 0.75                  ###### Jaccard line: above = stable cluster
-unit_name     <- "regions"             ###### what one row is (for the subtitle / legend)
+unit_name     <- "regio"             ###### what one row is (for the subtitle / legend)
 chosen_k      <- NULL                  ###### NULL = automatic (all clusters >= threshold), or force e.g. 4
 out_png       <- "cluster_stability.png"   ###### NULL = don't save
 # -- dendrogram --
@@ -289,7 +289,7 @@ var_labels    <- NULL                  ###### display names, e.g. c(x1 = "Income
 cluster_names <- NULL                  ###### names in cluster order, e.g. c("Suburbs", "Resorts", ...); NULL = C1, C2, ...
 cell_stat     <- "median"              ###### "median" (robust, recommended for skewed data) or "mean"
 digits        <- 1                     ###### decimals in the cells
-prof_title    <- "What sets each type apart"
+prof_title    <- "Mi kulonbozteti meg a tipusokat"
 out_profile   <- "cluster_profile_table.png"   ###### NULL = don't save
 ##############################################################################################
 ##############################  NOTHING TO CHANGE BELOW THIS LINE  ###########################
@@ -340,17 +340,17 @@ res$chosen <- res$k == chosen_k
 p <- ggplot(res, aes(x = k, y = jaccard)) +
   annotate("rect", xmin = -Inf, xmax = Inf, ymin = threshold, ymax = 1,
            fill = "#4CAF50", alpha = 0.08) +
-  annotate("text", x = max(ks) + 0.3, y = 1.025, label = "stable", colour = "#2E7D32", size = 3.5, hjust = 1) +
+  annotate("text", x = max(ks) + 0.3, y = 1.025, label = "stabil", colour = "#2E7D32", size = 3.5, hjust = 1) +
   geom_hline(yintercept = threshold, linetype = "dashed", colour = "#4CAF50") +
   geom_point(aes(size = size, colour = chosen), alpha = 0.85) +
   scale_colour_manual(values = c(`FALSE` = "#4D4D4D", `TRUE` = "#C0392B"), guide = "none") +
-  scale_size_area(max_size = 9, name = paste0(tools::toTitleCase(unit_name), "\nin group")) +
+  scale_size_area(max_size = 9, name = paste0(tools::toTitleCase(unit_name), "\na csoportban")) +
   scale_x_continuous(breaks = ks) +
   coord_cartesian(ylim = c(min(0.4, min(res$jaccard) - 0.05), 1.04)) +
-  labs(x = "Number of types k", y = "Jaccard (one dot = one group)",
-       title = "How many types? Stability decides",
-       subtitle = paste0(nrow(X), " ", unit_name, ", ", B, " bootstrap redraws per k",
-                         if (!is.na(chosen_k)) paste0("; chosen k = ", chosen_k) else "")) +
+  labs(x = "Tipusok szama (k)", y = "Jaccard (egy pont = egy csoport)",
+       title = "Hany tipus? A stabilitas dont",
+       subtitle = paste0(nrow(X), " ", unit_name, ", ", B, " bootstrap ujramintavetel k-nkent",
+                         if (!is.na(chosen_k)) paste0("; valasztott k = ", chosen_k) else "")) +
   theme_minimal(base_size = 12) +
   theme(plot.title = element_text(face = "bold", colour = "#0B2A4A"),
         panel.grid.minor = element_blank())
@@ -373,12 +373,12 @@ cut_h <- mean(rev(hc$height)[c(k_final - 1, k_final)])     # height between the 
 draw_dend <- function() {
   par(mar = c(if (show) 7 else 2, 4, 4, 1))
   plot(hc, labels = if (show) leaf else FALSE, hang = -1, cex = 0.6,
-       main = paste0("Ward dendrogram: ", nrow(X), " ", unit_name, ", cut at k = ", k_final),
-       sub = "", xlab = "", ylab = "Merge height (Ward distance)")
+       main = paste0("Ward-dendrogram: ", nrow(X), " ", unit_name, ", vagas k = ", k_final),
+       sub = "", xlab = "", ylab = "Osszevonasi magassag (Ward-tavolsag)")
   rect.hclust(hc, k = k_final, border = hcl.colors(k_final, "Dark 3"))
   abline(h = cut_h, lty = 2, col = "#C0392B")
   jumps <- rev(diff(sort(hc$height)))[1:min(6, length(hc$height) - 1)]   # big gap = a natural place to cut
-  mtext(paste0("Height gap when splitting ", paste0(seq_along(jumps), "\u2192", seq_along(jumps) + 1, ": ",
+  mtext(paste0("Magassagkulonbseg felosztaskor ", paste0(seq_along(jumps), "\u2192", seq_along(jumps) + 1, ": ",
                round(jumps, 1), collapse = ",  ")), side = 3, line = 0.3, cex = 0.75)
 }
 draw_dend()
@@ -411,16 +411,16 @@ cells$cluster  <- factor(cells$cluster, levels = rev(lab_cl))
 cells$variable <- factor(cells$variable, levels = unname(lab_v))
 cells$txt <- formatC(cells$value, format = "f", digits = digits, big.mark = " ")
 
-cap <- paste0("Cell: ", cell_stat, " in the type. Colour: compared with the ", cell_stat,
-              " of all units (log scale: half and double are equally far from white).",
-              if (length(signed)) paste0("\nColoured by standard deviations instead (\u00b11.5 SD = full colour), as a ratio is meaningless for: ",
+cap <- paste0("Cella: a tipus ", if (cell_stat == "median") "median" else "atlag", " erteke. Szin: az osszes egyseg ", if (cell_stat == "median") "median" else "atlag",
+              " ertekehez kepest (log skala: a fele es a duplaja egyforman messze van a feherbol).",
+              if (length(signed)) paste0("\nSzorasban szinezve (\u00b11,5 szoras = teljes szin), mert az arany ertelmetlen ezeknel: ",
                                          paste(gsub("\n", " ", lab_v[signed]), collapse = ", "), ".") else "")
 pt <- ggplot(cells, aes(variable, cluster, fill = colour)) +
   geom_tile(colour = "white", linewidth = 1.2) +
   geom_text(aes(label = txt), size = 3.6) +
   scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0, limits = c(-1, 1),
-                       oob = scales::squish, breaks = c(-1, 0, 1), labels = c("half", "average", "double"),
-                       name = "Compared\nwith average") +
+                       oob = scales::squish, breaks = c(-1, 0, 1), labels = c("fele", "atlag", "duplaja"),
+                       name = "Az atlaghoz\nkepest") +
   scale_x_discrete(position = "top") +
   labs(x = NULL, y = NULL, title = prof_title, caption = cap) +
   theme_minimal(base_size = 12) +

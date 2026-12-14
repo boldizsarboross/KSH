@@ -70,7 +70,7 @@ moran.mc(map$y, lw, nsim = 999, zero.policy = TRUE)        # permutation test, b
 ```r
 moran.plot(as.numeric(scale(map$y)), lw, zero.policy = TRUE,
            labels = map$NAME_LATN,                         # << unit name column
-           xlab = "y (standardised)", ylab = "neighbours' average of y")
+           xlab = "y (standardizalt)", ylab = "a szomszedok y-atlaga")
 ```
 
 </details>
@@ -96,7 +96,7 @@ p   <- loc[, 5]                                            # p-values
 map$quad <- ifelse(z > 0 & wz > 0, "HH",
             ifelse(z < 0 & wz < 0, "LL",
             ifelse(z > 0 & wz < 0, "HL", "LH")))
-map$quad[p > 0.05] <- "not significant"                    # << significance level
+map$quad[p > 0.05] <- "nem szignifikans"                    # << significance level
 table(map$quad)
 plot(map["quad"], key.pos = 1)                            # map of the quadrants
 ```

@@ -115,8 +115,8 @@ print(cv)                                             # lambda.min / lambda.1se,
 B    <- as.matrix(fit$beta)
 cols <- hcl.colors(nrow(B), "Dark 3")
 matplot(log(fit$lambda), t(B), type = "l", lty = 1, lwd = 2, col = cols,
-        xlab = "log(lambda)", ylab = "Standardized coefficient",
-        main = "LASSO regularization path")
+        xlab = "log(lambda)", ylab = "Standardizalt egyutthato",
+        main = "LASSO regularizacios utvonal")
 abline(h = 0, col = "grey")
 abline(v = log(c(cv$lambda.min, cv$lambda.1se)), lty = 2)
 
@@ -273,8 +273,8 @@ best   <- pt[i_best, ]
 fit    <- prune(big, cp = best$cp)
 cat("Pruned tree:", best$leaves, "leaves\n")
 
-err_lab <- if (type == "class") "Misclassification error" else "Mean squared error"
-lab_cv <- "Cross-validated error"; lab_tr <- "Training error"
+err_lab <- if (type == "class") "Teves osztalyozasi arany" else "Atlagos negyzetes hiba"
+lab_cv <- "Keresztvalidalt hiba"; lab_tr <- "Tanito minta hibaja"
 p1 <- ggplot(pt, aes(leaves)) +
   geom_ribbon(aes(ymin = cv_err - cv_se, ymax = cv_err + cv_se), fill = "#1C75BC", alpha = 0.15) +
   geom_line(aes(y = train_err, colour = lab_tr, linetype = lab_tr)) +
@@ -282,12 +282,12 @@ p1 <- ggplot(pt, aes(leaves)) +
   geom_point(aes(y = cv_err), colour = "#1C75BC", size = 2) +
   geom_point(data = best, aes(y = cv_err), colour = "#C0392B", size = 4) +
   annotate("text", x = best$leaves, y = best$cv_err + best$cv_se,
-           label = paste0("pruned tree: ", best$leaves, " leaves"),
+           label = paste0("metszett fa: ", best$leaves, " level"),
            colour = "#C0392B", vjust = -0.8, size = 3.5) +
   scale_colour_manual(values = setNames(c("#1C75BC", "grey35"), c(lab_cv, lab_tr)), name = NULL) +
   scale_linetype_manual(values = setNames(c("solid", "dashed"), c(lab_cv, lab_tr)), name = NULL) +
   scale_x_continuous(breaks = function(l) unique(pmax(1, round(pretty(l))))) +
-  labs(x = "Tree size (number of leaves)", y = err_lab, title = "Pruning the tree") +
+  labs(x = "Fa merete (levelek szama)", y = err_lab, title = "A fa metszese") +
   theme_minimal(base_size = 12) +
   theme(legend.position = c(0.98, 0.98), legend.justification = c(1, 1),
         legend.background = element_rect(fill = "white", colour = NA),
@@ -300,7 +300,7 @@ if (requireNamespace("rpart.plot", quietly = TRUE)) {
   rpart.plot::rpart.plot(fit, type = 2, extra = if (type == "class") 2 else 101,
                          under = TRUE, yesno = 2, faclen = 0, varlen = 0, roundint = FALSE,
                          box.palette = "auto", shadow.col = 0, tweak = 1.1,
-                         main = "The pruned tree")
+                         main = "A metszett fa")
 } else {
   plot(fit, uniform = TRUE, margin = 0.1); text(fit, use.n = TRUE, cex = 0.8)   # fallback without rpart.plot
 }
@@ -501,13 +501,13 @@ if (nrow(imp) > 1 && imp$value[1] > 2.5 * max(imp$value[2], 1e-9))
   message("Warning: '", imp$variable[1], "' dominates the importance. Check it does not leak the outcome.")
 if (type == "regression" && r2 > 0.98) message("Warning: test R2 above 0.98, check for leakage.")
 
-imp_lab <- if (type == "regression") "Importance (increase in MSE when shuffled, scaled)" else "Importance (decrease in accuracy when shuffled, scaled)"
+imp_lab <- if (type == "regression") "Fontossag (MSE-novekedes keveres utan, skalazva)" else "Fontossag (pontossag-csokkenes keveres utan, skalazva)"
 p_imp <- ggplot(imp, aes(x = value, y = variable)) +
   geom_col(fill = "#1C75BC", width = 0.7) +
   geom_text(aes(label = round(value, 1)), hjust = -0.2, size = 3.3, colour = "#1F2933") +
   scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
-  labs(x = imp_lab, y = NULL, title = "Which variables drive the random forest",
-       subtitle = paste0("Top ", nrow(imp), " of ", p, " variables, permutation importance")) +
+  labs(x = imp_lab, y = NULL, title = "Mely valtozok hajtjak a random forestet",
+       subtitle = paste0("A ", p, " valtozobol a legfontosabb ", nrow(imp), ", permutacios fontossag")) +
   theme_minimal(base_size = 12) +
   theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
         plot.title = element_text(face = "bold", colour = "#0B2A4A"))
@@ -523,7 +523,7 @@ for (v in pd_vars) {
   pd <- eval(bquote(partialPlot(rf, pred.data = X_tr, x.var = .(v), plot = FALSE,
                                 which.class = if (type == "classification") levels(train[[target]])[2])))
   plot(pd$x, pd$y, type = "l", lwd = 2, col = "#1C75BC", xlab = v,
-       ylab = if (type == "regression") paste("predicted", target) else "logit of class 2",
+       ylab = if (type == "regression") paste("becsult", target) else "a 2. osztaly logitja",
        main = v)
 }
 par(old)
@@ -783,8 +783,8 @@ p_imp <- ggplot(imp, aes(x = Gain, y = Feature)) +
   geom_col(fill = "#1C75BC", width = 0.7) +
   geom_text(aes(label = round(Gain, 1)), hjust = -0.2, size = 3.3, colour = "#1F2933") +
   scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
-  labs(x = "Share of total gain (%)", y = NULL, title = "Which variables drive XGBoost",
-       subtitle = paste0("Top ", nrow(imp), " of ", ncol(X), " columns (factors appear as separate dummies)")) +
+  labs(x = "Reszesedes a teljes javulasbol (%)", y = NULL, title = "Mely valtozok hajtjak az XGBoostot",
+       subtitle = paste0("A ", ncol(X), " oszlopbol a legfontosabb ", nrow(imp), " (a faktorok kulon dummykent jelennek meg)")) +
   theme_minimal(base_size = 12) +
   theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
         plot.title = element_text(face = "bold", colour = "#0B2A4A"))
@@ -800,7 +800,7 @@ if (length(pd_vars)) {
     grid <- unique(quantile(X_tr[, v], probs = seq(0.02, 0.98, length.out = 30), na.rm = TRUE))
     pdv  <- vapply(grid, function(g) { Xg <- X_tr; Xg[, v] <- g; mean(predict(bst, Xg)) }, numeric(1))
     plot(grid, pdv, type = "l", lwd = 2, col = "#1C75BC", xlab = v, main = v,
-         ylab = if (type == "regression") paste("predicted", target) else "predicted probability of 1")
+         ylab = if (type == "regression") paste("becsult", target) else "az 1-es osztaly becsult valoszinusege")
   }
   par(old)
 }
