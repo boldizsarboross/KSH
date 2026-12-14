@@ -310,7 +310,7 @@ village    town
 4. **Whole model:** LR test χ² = 1140.7, df = 7, p ≈ 0 → the predictors explain decline. McFadden pseudo R² = 0.279, a good fit for a logit (0.2–0.4).
 5. **Average marginal effects (percentage points):** `share_65plus` 0.0186 = +1 pp 65+ share → +1.9 pp probability of decline. `dist_county_seat_km` 0.0044 = +10 km → +4.4 pp. `legal_status town - village` 0.091 = 9 pp, not significant (p = 0.07).
 6. **ROC curve:** each point is one cutoff; up = more decliners caught, right = more non-decliners falsely flagged. The further the curve bows to the top left, the better; the dashed diagonal is guessing. AUC 0.836 (CI 0.823–0.850) = excellent, but measured on the fitting data, so slightly optimistic.
-7. **Cutoffs:** at 0.5 accuracy is 0.767 vs a majority-class share of 0.648, but 431 decliners are missed. The Youden cutoff 0.33 (red dot) catches 909 of 1,108 decliners (sensitivity 0.82) at the cost of 616 false alarms. Choose the cutoff by which error is costlier, not by accuracy.
+7. **Cutoffs:** at 0.5 accuracy is 0.767 vs a majority-class share of 0.648, but 431 decliners are missed. The Youden cutoff 0.33 (red dot) catches 909 of 1,108 decliners (sensitivity 0.82) at the cost of 616 false alarms. Choose the cutoff by which error is costlier, not by accuracy. Youden cutoff: the threshold on a diagnostic test or predictive model that maximizes Youden's J statistic (J = sensitivity + specificity - 1), giving equal weight to catching true positives and avoiding false positives
 
 </details>
 
